@@ -1,0 +1,252 @@
+# Vanyu 原创默认智能分流模板（无真实节点、凭据和第三方在线订阅）
+# 经转换器填入节点或 provider 后导入客户端。
+mixed-port: 7890
+allow-lan: false
+mode: rule
+log-level: warning
+ipv6: true
+proxies: []
+proxy-groups:
+  - name: 节点选择
+    type: select
+    proxies: []
+    empty-fallback: REJECT
+  - name: 美国节点
+    type: select
+    proxies: []
+    filter: (?i)(美国|美國|洛杉矶|洛杉磯|圣何塞|西雅图|纽约|🇺🇸|United States|Los Angeles|Seattle|New York|(^|[^a-z])US([^a-z]|$)|(^|[^a-z])LAX([^a-z]|$))
+    empty-fallback: REJECT
+  - name: 日本节点
+    type: select
+    proxies: []
+    filter: (?i)(日本|东京|東京|大阪|🇯🇵|Japan|Tokyo|Osaka|(^|[^a-z])JP([^a-z]|$))
+    empty-fallback: REJECT
+  - name: 香港节点
+    type: select
+    proxies: []
+    filter: (?i)(香港|🇭🇰|Hong Kong|HongKong|(^|[^a-z])HK([^a-z]|$))
+    empty-fallback: REJECT
+  - name: 台湾节点
+    type: select
+    proxies: []
+    filter: (?i)(台湾|台灣|臺灣|台北|臺北|🇹🇼|Taiwan|Taipei|(^|[^a-z])TW([^a-z]|$))
+    empty-fallback: REJECT
+  - name: 新加坡节点
+    type: select
+    proxies: []
+    filter: (?i)(新加坡|坡县|🇸🇬|Singapore|(^|[^a-z])SG([^a-z]|$))
+    empty-fallback: REJECT
+  - name: AI 服务
+    type: select
+    proxies:
+      - 节点选择
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: OpenAI
+    type: select
+    proxies:
+      - AI 服务
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: Claude
+    type: select
+    proxies:
+      - AI 服务
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: Gemini
+    type: select
+    proxies:
+      - AI 服务
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: 视频流媒体
+    type: select
+    proxies:
+      - 节点选择
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: YouTube
+    type: select
+    proxies:
+      - 视频流媒体
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: Netflix
+    type: select
+    proxies:
+      - 视频流媒体
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: Disney+
+    type: select
+    proxies:
+      - 视频流媒体
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: 社交媒体
+    type: select
+    proxies:
+      - 节点选择
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: Telegram
+    type: select
+    proxies:
+      - 社交媒体
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: Google
+    type: select
+    proxies:
+      - 节点选择
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: GitHub
+    type: select
+    proxies:
+      - 节点选择
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+      - DIRECT
+  - name: Apple
+    type: select
+    proxies:
+      - DIRECT
+      - 节点选择
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+  - name: Microsoft
+    type: select
+    proxies:
+      - DIRECT
+      - 节点选择
+      - 美国节点
+      - 日本节点
+      - 香港节点
+      - 台湾节点
+      - 新加坡节点
+rules:
+  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
+  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
+  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
+  - IP-CIDR6,::1/128,DIRECT,no-resolve
+  - IP-CIDR6,fc00::/7,DIRECT,no-resolve
+  - IP-CIDR6,fe80::/10,DIRECT,no-resolve
+  - DOMAIN-SUFFIX,openai.com,OpenAI
+  - DOMAIN-SUFFIX,chatgpt.com,OpenAI
+  - DOMAIN-SUFFIX,oaistatic.com,OpenAI
+  - DOMAIN-SUFFIX,oaiusercontent.com,OpenAI
+  - DOMAIN-SUFFIX,anthropic.com,Claude
+  - DOMAIN-SUFFIX,claude.ai,Claude
+  - DOMAIN-SUFFIX,claude.com,Claude
+  - DOMAIN-SUFFIX,gemini.google.com,Gemini
+  - DOMAIN-SUFFIX,aistudio.google.com,Gemini
+  - DOMAIN-SUFFIX,generativelanguage.googleapis.com,Gemini
+  - DOMAIN-SUFFIX,ai.google.dev,Gemini
+  - DOMAIN-SUFFIX,perplexity.ai,AI 服务
+  - DOMAIN-SUFFIX,poe.com,AI 服务
+  - DOMAIN-SUFFIX,youtube.com,YouTube
+  - DOMAIN-SUFFIX,youtu.be,YouTube
+  - DOMAIN-SUFFIX,youtube-nocookie.com,YouTube
+  - DOMAIN-SUFFIX,ytimg.com,YouTube
+  - DOMAIN-SUFFIX,googlevideo.com,YouTube
+  - DOMAIN-SUFFIX,netflix.com,Netflix
+  - DOMAIN-SUFFIX,nflxvideo.net,Netflix
+  - DOMAIN-SUFFIX,nflximg.net,Netflix
+  - DOMAIN-SUFFIX,nflxext.com,Netflix
+  - DOMAIN-SUFFIX,nflxso.net,Netflix
+  - DOMAIN-SUFFIX,disneyplus.com,Disney+
+  - DOMAIN-SUFFIX,disney-plus.net,Disney+
+  - DOMAIN-SUFFIX,dssott.com,Disney+
+  - DOMAIN-SUFFIX,bamgrid.com,Disney+
+  - DOMAIN-SUFFIX,tiktok.com,视频流媒体
+  - DOMAIN-SUFFIX,tiktokcdn.com,视频流媒体
+  - DOMAIN-SUFFIX,twitch.tv,视频流媒体
+  - DOMAIN-SUFFIX,ttvnw.net,视频流媒体
+  - DOMAIN-SUFFIX,telegram.org,Telegram
+  - DOMAIN-SUFFIX,t.me,Telegram
+  - DOMAIN-SUFFIX,telegram.me,Telegram
+  - DOMAIN-SUFFIX,x.com,社交媒体
+  - DOMAIN-SUFFIX,twitter.com,社交媒体
+  - DOMAIN-SUFFIX,twimg.com,社交媒体
+  - DOMAIN-SUFFIX,facebook.com,社交媒体
+  - DOMAIN-SUFFIX,fbcdn.net,社交媒体
+  - DOMAIN-SUFFIX,instagram.com,社交媒体
+  - DOMAIN-SUFFIX,cdninstagram.com,社交媒体
+  - DOMAIN-SUFFIX,reddit.com,社交媒体
+  - DOMAIN-SUFFIX,redd.it,社交媒体
+  - DOMAIN-SUFFIX,google.com,Google
+  - DOMAIN-SUFFIX,googleapis.com,Google
+  - DOMAIN-SUFFIX,gstatic.com,Google
+  - DOMAIN-SUFFIX,googleusercontent.com,Google
+  - DOMAIN-SUFFIX,github.com,GitHub
+  - DOMAIN-SUFFIX,githubusercontent.com,GitHub
+  - DOMAIN-SUFFIX,githubassets.com,GitHub
+  - DOMAIN-SUFFIX,github.io,GitHub
+  - DOMAIN-SUFFIX,apple.com,Apple
+  - DOMAIN-SUFFIX,icloud.com,Apple
+  - DOMAIN-SUFFIX,mzstatic.com,Apple
+  - DOMAIN-SUFFIX,apple-cloudkit.com,Apple
+  - DOMAIN-SUFFIX,microsoft.com,Microsoft
+  - DOMAIN-SUFFIX,microsoftonline.com,Microsoft
+  - DOMAIN-SUFFIX,windows.com,Microsoft
+  - DOMAIN-SUFFIX,office.com,Microsoft
+  - DOMAIN-SUFFIX,office.net,Microsoft
+  - DOMAIN-SUFFIX,live.com,Microsoft
+  - DOMAIN-SUFFIX,outlook.com,Microsoft
+  - DOMAIN-SUFFIX,azure.com,Microsoft
+  - GEOSITE,cn,DIRECT
+  - GEOIP,CN,DIRECT,no-resolve
+  - MATCH,节点选择

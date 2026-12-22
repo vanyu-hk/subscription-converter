@@ -5,10 +5,20 @@
 ## 使用方式
 
 - **客户端自动更新**：输入 HTTPS 订阅，可添加多个源及关键词，选择策略组、编辑可信的 YAML 模板，生成带 `proxy-providers` 的配置。网页不访问原订阅地址，Mihomo 客户端按配置间隔直接获取原源。支持格式以 [Mihomo provider 文档](https://wiki.metacubex.one/en/config/proxy-providers/content/) 为准。
-- **静态快照**：浏览器直拉允许 CORS 的 HTTPS 订阅或导入本地 YAML、Base64、分享链接。VLESS/VMess/Trojan/SS/Hysteria2 常见 URI 采用显式参数映射，未知格式默认不导出；含链式依赖或复杂特殊参数的节点建议使用原生模板或客户端 provider。快照不自动刷新。
+- **静态快照**：浏览器直拉允许 CORS 的 HTTPS 订阅或导入本地 YAML、Base64、分享链接。VLESS/VMess/Trojan/SS/SSR/Hysteria2/TUIC 常见 URI 采用显式参数映射，未知格式默认不导出；含链式依赖或复杂特殊参数的节点建议使用原生模板或客户端 provider。快照不自动刷新。
 - **私有托管**：自己的服务器保存已生成 YAML，提供随机只读链接。在自有服务器的转换页生成 YAML 后，可直接输入管理员令牌创建私有链接；也可在管理页导入文件、替换、轮换或立即撤销；替换配置保留原地址。服务端不拉取任意外部资源，不充当中转或开放代理。对于原生 provider 配置，真正的节点更新仍由支持该功能的客户端直接读取原订阅。
 
 下载的 YAML 及托管订阅 URL 都可能含认证信息，请勿分享；链接本身即读取授权。本地工具不保存订阅历史。托管服务器的数据库含明文 YAML，仅由专用服务账户读取，不是端到端加密保险箱；服务器管理员和机器备份仍可能访问。请勿将数据目录同步到公共仓库。
+
+## 系统默认分流与自定义
+
+[templates/vanyu-default.yaml](templates/vanyu-default.yaml) 是可阅读、可修改的原创综合分流模板，参考 Profiles4limbo 的“服务分组”思路，但不复制或自动加载其远程规则。
+
+默认创建 20 个策略组：基础节点选择、AI 服务、OpenAI、Claude、Gemini、视频流媒体、YouTube、Netflix、Disney+、社交媒体、Telegram、Google、GitHub、Apple、Microsoft，加上按节点名称筛选的美国、日本、香港、台湾、新加坡地区组。名称匹配不代表实测地理位置；无匹配节点时地区组拒绝连接，不隐式走直连。客户端导入后可为服务组分别选择节点；Apple/Microsoft 默认直连，其余服务默认跟随基础代理组。局域网及国内地理规则直连，剩余走默认节点组。默认广告拦截关闭，选项开启依赖客户端 Geosite 分类；本规则仅包含常见域名和地理分类，不是完整服务清单。
+
+选择“自定义规则”后逐行填写 Mihomo 分流（例如 `DOMAIN-SUFFIX,example.com,DIRECT`）；留空仍使用默认综合规则。复杂 DNS、TUN、规则集、策略组自行使用完整 YAML 模板模式；不自动引入远程脚本、重写、MITM 或第三方转换服务。另有仅局域网直连的简洁规则，不依赖地理数据库。GeoSite/GeoIP 由支持的客户端处理。
+
+Shadowrocket 的分享 URI / 节点订阅 URL、Base64 节点列表可用于 Mihomo 转换；不等同于迁移 Shadowrocket 的整个专有分流配置。目标为现代 Mihomo / Clash Meta / OpenClash Mihomo 内核，而非所有旧版 Clash 或其他客户端。
 
 ## 构建前端
 

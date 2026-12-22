@@ -40,3 +40,5 @@
   @media(max-width:640px){.converter-panel{padding:15px 13px;}.converter-grid{grid-template-columns:1fr;}.converter-panel textarea,.converter-field input{font-size:16px;}}
 
 .hosting-input{display:block;width:100%;min-width:0;padding:9px;border:1px solid var(--border-strong);border-radius:7px;background:var(--bg);font:16px/1.5 var(--font-mono);color:var(--text);margin-bottom:10px} #hosting-create{margin-top:5px}
+
+.converter-select{width:100%;min-width:0;border:1px solid var(--border-strong);border-radius:8px;padding:10px;background:var(--bg);color:var(--text);font-size:16px;font-family:var(--font-sans)}.converter-select:focus{outline:2px solid var(--accent);outline-offset:2px} #ads-field{margin:8px 0 14px}

@@ -5,23 +5,62 @@ export const MAX_BYTES = 1024 * 1024;
 export const MAX_NODES = 1000;
 export const MAX_SOURCES = 8;
 export const DEFAULT_GROUP = '节点选择';
-export const DEFAULT_TEMPLATE = `mixed-port: 7890
-allow-lan: false
-mode: rule
-log-level: warning
-ipv6: true
-proxies: []
-proxy-groups:
-  - name: 节点选择
-    type: select
-    proxies: []
-rules:
-  - IP-CIDR,127.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR,10.0.0.0/8,DIRECT,no-resolve
-  - IP-CIDR,172.16.0.0/12,DIRECT,no-resolve
-  - IP-CIDR,192.168.0.0/16,DIRECT,no-resolve
-  - MATCH,节点选择
-`;
+const LOCAL_RULES=['IP-CIDR,127.0.0.0/8,DIRECT,no-resolve','IP-CIDR,10.0.0.0/8,DIRECT,no-resolve','IP-CIDR,172.16.0.0/12,DIRECT,no-resolve','IP-CIDR,192.168.0.0/16,DIRECT,no-resolve','IP-CIDR6,::1/128,DIRECT,no-resolve','IP-CIDR6,fc00::/7,DIRECT,no-resolve','IP-CIDR6,fe80::/10,DIRECT,no-resolve'];
+// Original, deliberately concise domain lists for common services. Not a third-party remote rule subscription.
+const SYSTEM_GROUPS=[
+  {name:'AI 服务'},
+  {name:'OpenAI',parent:'AI 服务'},
+  {name:'Claude',parent:'AI 服务'},
+  {name:'Gemini',parent:'AI 服务'},
+  {name:'视频流媒体'},
+  {name:'YouTube',parent:'视频流媒体'},
+  {name:'Netflix',parent:'视频流媒体'},
+  {name:'Disney+',parent:'视频流媒体'},
+  {name:'社交媒体'},
+  {name:'Telegram',parent:'社交媒体'},
+  {name:'Google'},
+  {name:'GitHub'},
+  {name:'Apple',direct:true},
+  {name:'Microsoft',direct:true}
+];
+const REGION_GROUPS=[
+  {name:'美国节点',pattern:'美国|美國|洛杉矶|洛杉磯|圣何塞|西雅图|纽约|🇺🇸|United States|Los Angeles|Seattle|New York|(^|[^a-z])US([^a-z]|$)|(^|[^a-z])LAX([^a-z]|$)'},
+  {name:'日本节点',pattern:'日本|东京|東京|大阪|🇯🇵|Japan|Tokyo|Osaka|(^|[^a-z])JP([^a-z]|$)'},
+  {name:'香港节点',pattern:'香港|🇭🇰|Hong Kong|HongKong|(^|[^a-z])HK([^a-z]|$)'},
+  {name:'台湾节点',pattern:'台湾|台灣|臺灣|台北|臺北|🇹🇼|Taiwan|Taipei|(^|[^a-z])TW([^a-z]|$)'},
+  {name:'新加坡节点',pattern:'新加坡|坡县|🇸🇬|Singapore|(^|[^a-z])SG([^a-z]|$)'}
+];
+const SERVICE_DOMAINS=[
+  ['OpenAI',['openai.com','chatgpt.com','oaistatic.com','oaiusercontent.com']],
+  ['Claude',['anthropic.com','claude.ai','claude.com']],
+  ['Gemini',['gemini.google.com','aistudio.google.com','generativelanguage.googleapis.com','ai.google.dev']],
+  ['AI 服务',['perplexity.ai','poe.com']],
+  ['YouTube',['youtube.com','youtu.be','youtube-nocookie.com','ytimg.com','googlevideo.com']],
+  ['Netflix',['netflix.com','nflxvideo.net','nflximg.net','nflxext.com','nflxso.net']],
+  ['Disney+',['disneyplus.com','disney-plus.net','dssott.com','bamgrid.com']],
+  ['视频流媒体',['tiktok.com','tiktokcdn.com','twitch.tv','ttvnw.net']],
+  ['Telegram',['telegram.org','t.me','telegram.me']],
+  ['社交媒体',['x.com','twitter.com','twimg.com','facebook.com','fbcdn.net','instagram.com','cdninstagram.com','reddit.com','redd.it']],
+  ['Google',['google.com','googleapis.com','gstatic.com','googleusercontent.com']],
+  ['GitHub',['github.com','githubusercontent.com','githubassets.com','github.io']],
+  ['Apple',['apple.com','icloud.com','mzstatic.com','apple-cloudkit.com']],
+  ['Microsoft',['microsoft.com','microsoftonline.com','windows.com','office.com','office.net','live.com','outlook.com','azure.com']]
+];
+function systemGroups(base){
+  return [
+    ...REGION_GROUPS.map(g=>({name:g.name,type:'select',proxies:[],filter:'(?i)('+g.pattern+')','empty-fallback':'REJECT'})),
+    ...SYSTEM_GROUPS.map(g=>({name:g.name,type:'select',proxies:g.direct?['DIRECT',g.parent||base,...REGION_GROUPS.map(r=>r.name)]:[g.parent||base,...REGION_GROUPS.map(r=>r.name),'DIRECT']}))
+  ];
+}
+function systemRules(base,ads=false){
+  const serviceRules=SERVICE_DOMAINS.flatMap(([policy,domains])=>domains.map(domain=>'DOMAIN-SUFFIX,'+domain+','+policy));
+  return [...LOCAL_RULES,...(ads?['GEOSITE,category-ads-all,REJECT']:[]),...serviceRules,'GEOSITE,cn,DIRECT','GEOIP,CN,DIRECT,no-resolve','MATCH,'+base];
+}
+export const DEFAULT_TEMPLATE = stringify({
+  'mixed-port':7890,'allow-lan':false,mode:'rule','log-level':'warning',ipv6:true,proxies:[],
+  'proxy-groups':[{name:DEFAULT_GROUP,type:'select',proxies:[],'empty-fallback':'REJECT'},...systemGroups(DEFAULT_GROUP)],
+  rules:systemRules(DEFAULT_GROUP)
+},{lineWidth:0});
 export const SAMPLE = `vless://00000000-0000-4000-8000-000000000001@demo-us.example.invalid:443?type=tcp&security=tls&sni=demo-us.example.invalid#示例-US
 hysteria2://example-only-password@demo-jp.example.invalid:443?sni=demo-jp.example.invalid#示例-JP
 trojan://example-only-password@demo-hk.example.invalid:443?sni=demo-hk.example.invalid#示例-HK`;
@@ -153,15 +192,48 @@ function parseSS(uri) {
   const url=new URL('ss://'+body.slice(split+1));
   return {name,type:'ss',server:cleanHost(url.hostname),port:port(url.port),cipher:user.slice(0,sep),password:user.slice(sep+1),udp:true};
 }
+function parseSSR(uri) {
+  const raw=b64(unw(uri.slice(6)));
+  const separator=raw.indexOf('/?');
+  const main=separator<0?raw:raw.slice(0,separator), params=new URLSearchParams(separator<0?'':raw.slice(separator+2));
+  limitParams(params,['remarks','group','obfsparam','protoparam','udpport','uot']);
+  if((params.has('udpport')&&params.get('udpport')!=='0')||(params.has('uot')&&params.get('uot')!=='0'))fail('SSR 特殊 UDP 扩展请使用原生 provider 或 YAML');
+  const fields=main.split(':');
+  if(fields.length<6)fail('SSR URI 无效');
+  const [serverPort,protocol,cipher,obfs,encodedPassword]=fields.splice(-5);
+  const node={name:asName(params.get('remarks')?b64(params.get('remarks')):'SSR'),type:'ssr',server:cleanHost(fields.join(':')),
+    port:port(serverPort),protocol:asString(protocol,'SSR protocol'),cipher:asString(cipher,'SSR cipher'),obfs:asString(obfs,'SSR obfs'),password:asString(b64(encodedPassword),'SSR 密码'),udp:true};
+  if(params.get('obfsparam'))node['obfs-param']=b64(params.get('obfsparam'));
+  if(params.get('protoparam'))node['protocol-param']=b64(params.get('protoparam'));
+  return node;
+}
 export function parseURI(uri) {
   const scheme=uri.slice(0,uri.indexOf('://')).toLowerCase();
   if(scheme==='vmess')return parseVmess(uri);
   if(scheme==='ss')return parseSS(uri);
-  if(!['vless','trojan','hy2','hysteria2'].includes(scheme)) fail('暂不支持该 URI 协议');
+  if(scheme==='ssr')return parseSSR(uri);
+  if(!['vless','trojan','hy2','hysteria2','tuic'].includes(scheme)) fail('暂不支持该 URI 协议');
   let u;try{u=new URL(uri);}catch{fail('节点 URI 无效');}
   if(u.pathname && u.pathname!=='/') fail('节点 URI 含不支持的路径');
   const q=u.searchParams, type=scheme==='hy2'?'hysteria2':scheme;
   const p={name:asName(unw(u.hash.slice(1))||type),type,server:cleanHost(u.hostname),port:port(u.port),udp:true};
+  if(type==='tuic') {
+    limitParams(q,['sni','alpn','congestion_control','congestion-controller','udp_relay_mode','udp-relay-mode','allow_insecure','allowInsecure','insecure','reduce_rtt','reduce-rtt','disable_sni','disable-sni']);
+    if(u.password){p.uuid=asString(unw(u.username),'TUIC v5 UUID');p.password=asString(unw(u.password),'TUIC v5 密码');}
+    else p.token=asString(unw(u.username),'TUIC v4 token');
+    attr(p,'sni',q.get('sni'));
+    if(q.get('alpn'))p.alpn=q.get('alpn').split(',').filter(Boolean);
+    if(truth(q.get('allow_insecure'))||truth(q.get('allowInsecure'))||truth(q.get('insecure')))p['skip-cert-verify']=true;
+    const congestion=q.get('congestion_control')||q.get('congestion-controller');
+    if(congestion&&!['cubic','new_reno','bbr'].includes(congestion))fail('TUIC 拥塞控制参数暂不支持');
+    attr(p,'congestion-controller',congestion);
+    const relay=q.get('udp_relay_mode')||q.get('udp-relay-mode');
+    if(relay&&!['native','quic'].includes(relay))fail('TUIC UDP 转发方式暂不支持');
+    attr(p,'udp-relay-mode',relay);
+    if(q.has('reduce_rtt')||q.has('reduce-rtt'))p['reduce-rtt']=truth(q.get('reduce_rtt')||q.get('reduce-rtt'));
+    if(q.has('disable_sni')||q.has('disable-sni'))p['disable-sni']=truth(q.get('disable_sni')||q.get('disable-sni'));
+    return p;
+  }
   if(type==='hysteria2') {
     limitParams(q,['sni','insecure','allowInsecure','obfs','obfs-password','alpn']);
     p.password=asString(unw(u.username)+(u.password?':'+unw(u.password):''),'HY2 密码');
@@ -231,7 +303,9 @@ export function urlList(text) {
 const RESERVED=new Set(['DIRECT','REJECT','REJECT-DROP','PASS','COMPATIBLE','GLOBAL']);
 function templateTarget(text,groupName) {
   const t=readYaml(text);
-  if(!isMap(t)||!Array.isArray(t['proxy-groups'])||!Array.isArray(t.rules)) fail('模板必须含 proxy-groups 与 rules 数组');
+  if(!isMap(t)||!Array.isArray(t['proxy-groups'])) fail('模板必须含 proxy-groups 数组');
+  t.rules??=[];
+  if(!Array.isArray(t.rules)||t.rules.some(x=>typeof x!=='string'))fail('模板 rules 必须为字符串规则数组');
   t.proxies??=[];
   if(!Array.isArray(t.proxies))fail('模板 proxies 必须为数组');
   if(t['proxy-providers']!==undefined&&!isMap(t['proxy-providers']))fail('模板 proxy-providers 必须为映射');
@@ -259,16 +333,73 @@ function keepName(name,include,exclude){
   const n=name.toLowerCase(),i=terms(include).map(x=>x.toLowerCase()),e=terms(exclude).map(x=>x.toLowerCase());
   return (!i.length||i.some(x=>n.includes(x)))&&!e.some(x=>n.includes(x));
 }
+const QUICK_RULES=new Set(['DOMAIN','DOMAIN-SUFFIX','DOMAIN-KEYWORD','GEOSITE','IP-CIDR','IP-CIDR6','GEOIP','IP-ASN','RULE-SET','MATCH']);
+export function selectRules({mode='template',custom='',groupName=DEFAULT_GROUP,templateRules=[],policyNames=[],blockAds=false}) {
+  if(!['system','proxy','custom','template'].includes(mode))fail('规则模式无效');
+  if(mode==='template'&&templateRules.length)return [...templateRules];
+  if(groupName.includes(','))fail('快速规则模式的策略组名称不能含逗号，请使用完整模板');
+  const fallback='MATCH,'+asName(groupName);
+  const system=systemRules(groupName,blockAds);
+  if(mode==='system')return system;
+  if(mode==='proxy')return [...LOCAL_RULES,fallback];
+  if(mode==='template')return templateRules.length?[...templateRules]:system;
+  const lines=custom.split(/\r?\n/).map(s=>s.trim()).filter(s=>s&&!s.startsWith('#'));
+  if(!lines.length)return system;
+  if(lines.length>300||lines.some(s=>s.length>1000||/[\x00-\x1f\x7f]/.test(s)))fail('自定义规则太多、太长或含非法字符');
+  const available=new Set([...RESERVED,...policyNames,groupName]);
+  let hasMatch=false;
+  lines.forEach((line,i)=>{
+    const parts=line.split(',').map(v=>v.trim()),kind=parts[0].toUpperCase();
+    if(!QUICK_RULES.has(kind))fail(`第 ${i+1} 行规则类型暂不支持快速编辑；可使用完整 YAML 模板`);
+    if(kind==='MATCH'){
+      if(parts.length!==2||i!==lines.length-1||!available.has(parts[1]))fail('MATCH 必须是最后一条并引用有效策略组或内置策略');
+      hasMatch=true;return;
+    }
+    if(parts.length<3||parts.length>4||!parts[1]||!available.has(parts[2]))fail(`第 ${i+1} 行规则格式或目标策略组有误`);
+    if(parts.length===4 && parts[3]!=='no-resolve')fail(`第 ${i+1} 行含未支持参数；可使用完整 YAML 模板`);
+  });
+  return hasMatch?lines:[...lines,fallback];
+}
+function actualRuleMode(t,ruleMode,customRules){
+  if(ruleMode==='custom'&&!customRules.split(/\r?\n/).some(s=>s.trim()&&!s.trim().startsWith('#')))return 'system';
+  if(ruleMode==='template'&&!t.rules.length)return 'system';
+  return ruleMode;
+}
+function targetedGroups(t,target,names,ruleMode,customRules){
+  const mode=actualRuleMode(t,ruleMode,customRules);
+  if(mode!=='template'&&!target['empty-fallback'])target['empty-fallback']='REJECT';
+  if(mode!=='system')return {mode,targets:[target]};
+  if([...SYSTEM_GROUPS,...REGION_GROUPS].some(g=>g.name===target.name))fail('系统模板需要独立的基础节点选择组，不能与服务策略组重名');
+  const targets=[target];
+  for(const group of systemGroups(target.name)){
+    if(!t['proxy-groups'].some(g=>g.name===group.name)){
+      if(names.has(group.name))fail('模板节点与系统服务策略组重名，请使用完整 YAML 模板');
+      t['proxy-groups'].push(group);names.add(group.name);
+    }
+    const existing=t['proxy-groups'].find(g=>g.name===group.name);
+    if(existing.type!=='select'||(existing.proxies!==undefined&&!Array.isArray(existing.proxies))||(existing.use!==undefined&&!Array.isArray(existing.use)))fail('已有同名系统服务策略组不支持自动追加，请使用完整 YAML 模板');
+    // System mode owns these groups' fallback choices; retain other groups in user template.
+    existing.proxies=[...group.proxies];
+    if(group.filter){existing.filter=group.filter;existing['empty-fallback']='REJECT';}
+    targets.push(existing);
+  }
+  return {mode,targets};
+}
+function applyRules(t,groupName,ruleMode,customRules,blockAds) {
+  t.rules=selectRules({mode:ruleMode,custom:customRules,groupName,templateRules:t.rules,policyNames:[...t['proxy-groups'],...t.proxies].map(p=>p.name),blockAds});
+  if(ruleMode==='custom')for(const line of t.rules){const f=line.split(',').map(x=>x.trim());if(f[0].toUpperCase()==='RULE-SET'&&!own(t['rule-providers']??{},f[1]))fail('自定义 RULE-SET 未在基础 YAML 中定义；请导入相应规则集。');}
+}
 function safeOutput(t) {
   // User's trusted base template is kept, not provider-side global configuration.
   return stringify(t,{lineWidth:0,aliasDuplicateObjects:false});
 }
-export function buildProvider({urls,template,groupName=DEFAULT_GROUP,include='',exclude='',interval=3600}) {
+export function buildProvider({urls,template,groupName=DEFAULT_GROUP,include='',exclude='',interval=3600,ruleMode='template',customRules='',blockAds=false}) {
   if(!urls.length||urls.length>MAX_SOURCES) fail('请提供 1 至 8 个订阅链接');
-  const {t,target}=templateTarget(template,groupName);
+  const {t,target,names}=templateTarget(template,groupName);
+  const {mode,targets}=targetedGroups(t,target,names,ruleMode,customRules);
   const seconds=Number(interval);
   if(!Number.isInteger(seconds)||seconds<900||seconds>604800)fail('更新间隔应在 900–604800 秒');
-  t['proxy-providers']??={}; target.use??=[];
+  t['proxy-providers']??={}; for(const group of targets)group.use??=[];
   const used=new Set(Object.keys(t['proxy-providers']));
   let n=1;
   for(const raw of new Set(urls.map(validateUrl))) {
@@ -276,8 +407,9 @@ export function buildProvider({urls,template,groupName=DEFAULT_GROUP,include='',
     used.add(name);
     const p={type:'http',url:raw,interval:seconds,path:'./providers/'+name+'.yaml','size-limit':MAX_BYTES};
     attr(p,'filter',filterPattern(include));attr(p,'exclude-filter',filterPattern(exclude));
-    t['proxy-providers'][name]=p;target.use.push(name);
+    t['proxy-providers'][name]=p;for(const group of targets)group.use.push(name);
   }
+  applyRules(t,groupName,mode,customRules,blockAds);
   return {yaml:safeOutput(t),count:new Set(urls).size};
 }
 const canonical=(x)=>{
@@ -286,8 +418,9 @@ const canonical=(x)=>{
   return x;
 };
 function identity(node){const {name,...rest}=node;return JSON.stringify(canonical(rest));}
-export function buildSnapshot({sources,template,groupName=DEFAULT_GROUP,include='',exclude='',allowPartial=false}) {
+export function buildSnapshot({sources,template,groupName=DEFAULT_GROUP,include='',exclude='',allowPartial=false,ruleMode='template',customRules='',blockAds=false}) {
   const {t,target,names}=templateTarget(template,groupName), issues=[];
+  const {mode,targets}=targetedGroups(t,target,names,ruleMode,customRules);
   const all=sources.map(parseSource);
   let total=0,matched=0,duplicates=0;
   const seen=new Set(t.proxies.map(identity)),added=[];
@@ -308,7 +441,12 @@ export function buildSnapshot({sources,template,groupName=DEFAULT_GROUP,include=
   });
   if(issues.length&&!allowPartial)fail(`有不支持或无效节点（示例：${issues[0]}），未生成。可改用客户端更新模式，或明确允许部分导出。`);
   if(!added.length)fail('没有新增节点（全部重复、筛选排除或不支持）');
-  target.proxies??=[];t.proxies.push(...added);target.proxies.push(...added.map(n=>n.name));
+  t.proxies.push(...added);for(const group of targets){
+    group.proxies??=[];
+    const region=mode==='system'?REGION_GROUPS.find(r=>r.name===group.name):null;
+    group.proxies.push(...added.filter(n=>!region||new RegExp(region.pattern,'i').test(n.name)).map(n=>n.name));
+  }
+  applyRules(t,groupName,mode,customRules,blockAds);
   return {yaml:safeOutput(t),count:added.length,total,matched,duplicates,issues,insecure:added.filter(n=>n['skip-cert-verify']===true).length};
 }
 export async function fetchDirect(raw,{fetcher=fetch,timeoutMs=12000}={}) {
