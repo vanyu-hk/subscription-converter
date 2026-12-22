@@ -584,6 +584,15 @@ export function parseURI(rawUri) {
   }
 
   if (scheme === 'http' || scheme === 'https') {
+    const allowedQuery = new Set(['sni', 'insecure', 'allowInsecure', 'remarks']);
+    if (u.pathname !== '/' && u.pathname !== '' || [...q.keys()].some((k) => !allowedQuery.has(k))) {
+      fail('这是订阅或网页地址，请粘贴到第一个「原始订阅链接」输入框');
+    }
+    const authority = uri.slice(schemeEnd + 3).split(/[/?#]/, 1)[0];
+    const explicitPort = /:\d+$/.test(authority);
+    if (!explicitPort && !u.username && !u.password && !u.hash) {
+      fail('这是普通网页或订阅地址；HTTP 代理节点需明确端口、认证或节点名称');
+    }
     return createNodeIR({
       name,
       type: 'http',

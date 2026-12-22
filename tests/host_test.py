@@ -69,6 +69,13 @@ class TestFetcherSSRF(unittest.TestCase):
 
 
 class TestPythonConverter(unittest.TestCase):
+    def test_subscription_urls_are_not_http_proxies(self):
+        for url in ("https://demo.example.invalid/sub?token=DEMO", "http://demo.example.invalid/api"):
+            with self.assertRaisesRegex(converter.ConvertError, "原始订阅链接"):
+                converter.parse_uri(url)
+            self.assertEqual(converter.parse_source(url)["nodes"], [])
+        self.assertEqual(converter.parse_uri("https://proxy.example.invalid:443#demo")["type"], "http")
+
     def test_all_targets_and_roundtrips(self):
         parsed = converter.parse_source(SAMPLE_URIS)
         self.assertEqual(len(parsed["nodes"]), 6)
@@ -144,6 +151,19 @@ class TestMultiClientHost(unittest.TestCase):
             return r.status, r.read(), {k.lower(): v for k, v in r.getheaders()}
         finally:
             conn.close()
+
+    def test_wrong_inline_and_self_source_rejected(self):
+        headers = {"Origin": self.server.origin}
+        wrong_inline = {"name": "bad", "inlineContent": "https://example.invalid/sub?token=DEMO", "sources": []}
+        status, body, _ = self.req("POST", "/api/public/profiles", obj=wrong_inline, headers=headers)
+        self.assertEqual(status, 400)
+        self.assertIn("原始订阅链接", json.loads(body)["error"])
+        self.server.public_create_times.clear()
+        self_source = {"name": "bad", "sources": [self.server.base + "/s/" + "a"*43]}
+        status, body, _ = self.req("POST", "/api/public/profiles", obj=self_source, headers=headers)
+        self.assertEqual(status, 400)
+        self.assertIn("原始机场", json.loads(body)["error"])
+        self.assertEqual(len(self.store.list()), 0)
 
     def test_public_creation_isolated_from_admin(self):
         if (host.STATIC_ROOT / "admin.html").exists():

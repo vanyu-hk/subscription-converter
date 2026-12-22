@@ -487,6 +487,13 @@ class Handler(BaseHTTPRequestHandler):
             return None
         return data
 
+    def validate_source(self, url):
+        parsed, port = validate_upstream_url(url)
+        own = urlsplit(self.server.base)
+        if parsed.hostname == own.hostname and port == (own.port or 443):
+            raise ValueError("请使用原始机场或 3x-ui 订阅地址，不要再次输入本转换器生成的链接")
+        return parsed, port
+
     def parse_profile_payload(self, data):
         name = sanitize_profile_name(data.get("name"))
 
@@ -516,7 +523,7 @@ class Handler(BaseHTTPRequestHandler):
             u = str(item or "").strip()
             if not u:
                 continue
-            validate_upstream_url(u)
+            self.validate_source(u)
             if u not in seen:
                 seen.add(u)
                 sources.append(u)
@@ -752,7 +759,7 @@ class Handler(BaseHTTPRequestHandler):
                     for item in raw_sources:
                         u = str(item or "").strip()
                         if u:
-                            validate_upstream_url(u)
+                            self.validate_source(u)
                             sources.append(u)
                     inline_content = str(data.get("inlineContent") or "")
                     options = sanitize_options(data.get("options"))

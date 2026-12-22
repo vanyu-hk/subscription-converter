@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
   <title>Vanyu · 通用订阅转换器</title>
-  <script type="module" crossorigin src="./assets/main-C8YuGILJ.js"></script>
+  <script type="module" crossorigin src="./assets/main-DML78lzJ.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/main-mlwoyUpg.css">
 </head>
 <body>
@@ -42,12 +42,12 @@
           </div>
         </div>
 
-        <label class="field-label" for="input-urls">上游订阅链接（HTTPS，每行一个，最多 16 个）</label>
-        <textarea id="input-urls" rows="3" placeholder="https://example.invalid/sub?token=..." autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+        <label class="field-label" for="input-urls">第 1 个框：原始订阅链接（HTTPS，每行一个）</label>
+        <textarea id="input-urls" rows="3" placeholder="在这里粘贴原始 3x-ui 或机场订阅链接：https://example.invalid/sub?token=..." autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
         <p id="urls-hint" class="hint">本地转换仅支持开启 CORS 的上游链接；也可粘贴节点或导入文件。在线订阅链接由自建服务端生成。</p>
 
-        <label class="field-label" for="input-inline">粘贴节点链接 / Base64 / Clash YAML / sing-box JSON / Surge / QX 配置</label>
-        <textarea id="input-inline" rows="6" placeholder="vless://... / hysteria2://... / trojan://... / vmess://... / ss://... / tuic://... 或完整 YAML / JSON / .conf" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+        <label class="field-label" for="input-inline">第 2 个框（选填）：单个节点 / Base64 或完整配置内容</label>
+        <textarea id="input-inline" rows="6" placeholder="仅粘贴 vless://、hy2://、trojan:// 等节点，或完整 YAML / JSON / .conf 文本。HTTPS 订阅地址请放在第 1 个框。" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
 
         <div class="action-row">
           <label class="btn btn-ghost file-btn">

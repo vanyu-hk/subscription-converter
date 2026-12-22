@@ -266,6 +266,22 @@ function setMaskedForList(container, masked) {
 // Conversion Flow
 // ---------------------------------------------------------------------------
 
+function checkInlineAddress(text) {
+  const lines = String(text || '').trim().split(/\r?\n/).filter(Boolean);
+  for (const line of lines) {
+    if (!/^https?:\/\//i.test(line.trim())) continue;
+    try { 
+      const url = new URL(line.trim());
+      const proxyKeys = new Set(['sni', 'insecure', 'allowInsecure', 'remarks']);
+      if (url.pathname !== '/' || [...url.searchParams.keys()].some(k => !proxyKeys.has(k))) {
+        throw new Error('HTTPS 订阅地址请粘贴到第一个输入框，第二个输入框留空。');
+      }
+    } catch (e) {
+      if (e.message.includes('第一个输入框')) throw e;
+    }
+  }
+}
+
 async function runConvert() {
   const ticket = ++state.generation;
   $('btn-generate').disabled = true;
@@ -276,6 +292,7 @@ async function runConvert() {
     const rawUrls = $('input-urls').value;
     const urls = rawUrls.trim() ? urlList(rawUrls) : [];
     const inlineText = $('input-inline').value.trim();
+    checkInlineAddress(inlineText);
 
     if (!urls.length && !inlineText) {
       throw new Error('请填写上游订阅链接，或粘贴/导入节点内容。');
@@ -390,6 +407,7 @@ async function confirmSaveHosted() {
     const rawUrls = $('input-urls').value;
     const sources = rawUrls.trim() ? urlList(rawUrls) : [];
     const inlineContent = $('input-inline').value;
+    checkInlineAddress(inlineContent);
     if (!sources.length && !inlineContent.trim()) {
       throw new Error('请至少提供上游订阅链接或内联节点内容');
     }
@@ -722,7 +740,7 @@ async function init() {
   if (state.hosted) {
     $('env-badge').textContent = '自有服务端模式';
     $('env-badge').className = 'badge badge-ok';
-    $('urls-hint').textContent = adminView ? '连接管理员后可拉取上游订阅并生成在线链接。' : '在线订阅链接由自建服务端拉取并按间隔刷新；本地转换不上传内容。';
+    $('urls-hint').textContent = adminView ? '连接管理员后可拉取上游订阅并生成在线链接。' : '粘贴原始 3x-ui 或机场 HTTPS 地址，第二个框留空。本转换器输出的链接无需再次转换。';
   } else if (adminView) {
     $('server-hint').textContent = '当前为静态页面（例如 GitHub Pages），仅提供本地离线转换与配置文件下载。如需生成在线多客户端订阅链接，请部署仓库中的 server/app.py。';
     $('btn-login').disabled = true;

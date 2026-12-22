@@ -629,6 +629,12 @@ def parse_uri(raw_uri):
         )
 
     if scheme in ("http", "https"):
+        # A subscription/download URL is not an HTTP proxy address. Never
+        # discard its path/token and silently create an unusable proxy.
+        if u.path not in ("", "/") or set(qs) - {"sni", "insecure", "allowInsecure", "remarks"}:
+            raise ConvertError("这是订阅或网页地址，请粘贴到第一个「原始订阅链接」输入框")
+        if not (u.port or u.username or u.password or u.fragment):
+            raise ConvertError("这是普通网页或订阅地址；HTTP 代理节点需明确端口、认证或节点名称")
         return _create_node(
             name, "http", u.hostname, u.port or (443 if scheme == "https" else 80), udp=False,
             auth={"username": unquote(u.username or ""), "password": unquote(u.password or "")},

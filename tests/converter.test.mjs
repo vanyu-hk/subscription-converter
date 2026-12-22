@@ -20,6 +20,11 @@ const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
 // 1. Multi-protocol URI parsing (including real-world edge cases & 3x-ui)
 // ---------------------------------------------------------------------------
 
+assert.throws(() => parseURI('https://example.invalid/sub?token=DEMO'), /原始订阅链接/);
+assert.throws(() => parseURI('http://example.invalid/api/profile'), /原始订阅链接/);
+assert.equal(parseURI('https://proxy.example.invalid:443#demo').type, 'http');
+assert.equal(parseSource('https://example.invalid/sub?token=DEMO').nodes.length, 0);
+assert.throws(() => convertSubscription({sources:['https://example.invalid/sub?token=DEMO']}), /原始订阅链接/);
 const sampleParsed = parseSource(SAMPLE);
 assert.equal(sampleParsed.nodes.length, 6);
 assert.deepEqual(sampleParsed.issues, []);

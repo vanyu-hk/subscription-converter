@@ -154,7 +154,7 @@ export function convertSubscription({
   });
 
   if (!processed.nodes.length) {
-    fail('筛选或去重后没有可用节点，请检查输入内容或筛选关键词');
+    fail(parsed.issues[0] || '筛选或去重后没有可用节点，请检查输入内容或筛选关键词');
   }
 
   const out = generateTarget(targetInfo.id, processed.nodes, {
