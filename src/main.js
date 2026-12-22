@@ -20,7 +20,8 @@ const LINK_LABELS = [
   { key: 'clash', label: 'Clash / Mihomo', sub: 'Clash Verge / FlClash / Mihomo Party / Stash' },
   { key: 'singbox', label: 'sing-box', sub: 'SFI / SFA / SFM / Hiddify (JSON)' },
   { key: 'surge', label: 'Surge', sub: '含 #!MANAGED-CONFIG 自动更新头' },
-  { key: 'shadowrocket', label: 'Shadowrocket', sub: '小火箭完整 .conf（含 VLESS/HY2 + 规则）' },
+  { key: 'shadowrocketNodes', label: 'Shadowrocket 节点订阅', sub: '复制到小火箭「首页」添加订阅（Base64 节点）' },
+  { key: 'shadowrocket', label: 'Shadowrocket 完整配置', sub: '导入小火箭「配置」页，含节点与分流规则（.conf）' },
   { key: 'loon', label: 'Loon', sub: 'Loon 完整 .conf（含节点与分流）' },
   { key: 'qx', label: 'Quantumult X', sub: '含 [server_local] + [policy] + [filter_local]' },
   { key: 'base64', label: 'Base64 节点源', sub: 'V2RayN / Nekoray 通用节点订阅' },
@@ -201,7 +202,7 @@ function renderStats(stats, issues = [], warnings = [], userinfo = '') {
 function renderLinksList(container, links, { profileName = 'Vanyu', masked = true, onStatus }) {
   container.replaceChildren();
   for (const item of LINK_LABELS) {
-    const url = links[item.key];
+    const url = item.key === 'shadowrocketNodes' ? links.shadowrocketNodes : links[item.key];
     if (!url) continue;
 
     const row = document.createElement('div');
@@ -344,6 +345,10 @@ function syncHostedVisibility() {
   $('btn-save-hosted').textContent = state.editingId
     ? '更新托管配置（原链接不变）'
     : '生成在线订阅链接';
+  if (!adminView) {
+    $('public-hosted-options').hidden = !state.hosted;
+    $('btn-generate').className = state.hosted ? 'btn btn-ghost' : 'btn btn-primary';
+  }
   if (adminView) {
     $('manager-body').hidden = !authed;
     $('btn-logout').hidden = !authed;
@@ -352,6 +357,7 @@ function syncHostedVisibility() {
 
 async function handleSaveHosted() {
   if (!state.hosted) return;
+  if (!adminView) return confirmSaveHosted();
   if (adminView && !state.api.isAuthenticated()) {
     switchTab('links');
     setManagerStatus('请先输入管理员令牌连接服务端，然后再保存托管订阅。', 'error');
@@ -360,21 +366,23 @@ async function handleSaveHosted() {
   }
   if (state.editingId) {
     $('save-profile-name').value = state.editingName;
-  } else if (!adminView && !$('save-profile-name').value.trim()) {
-    $('save-profile-name').value = 'Vanyu 订阅';
   }
   $('save-inline-bar').hidden = false;
   $('save-profile-name').focus();
 }
 
 async function confirmSaveHosted() {
-  const name = $('save-profile-name').value.trim();
+  const name = $('save-profile-name').value.trim() || (adminView ? '' : 'Vanyu 订阅');
   if (!name) {
     setConvertStatus('请输入托管配置名称。', 'error');
     return;
   }
-  const btn = $('btn-confirm-save');
+  const btn = $(adminView ? 'btn-confirm-save' : 'btn-save-hosted');
+  if (btn.disabled) return;
+  const selectedTarget = state.target;
+  const originalLabel = btn.textContent;
   btn.disabled = true;
+  btn.textContent = '正在生成…';
   setConvertStatus('正在保存并拉取解析节点…');
 
   try {
@@ -391,14 +399,19 @@ async function confirmSaveHosted() {
       const resp = await state.api.updateProfile(state.editingId, payload);
       state.editingName = name;
       $('editing-name').textContent = name;
-      $('save-inline-bar').hidden = true;
+      if (adminView) $('save-inline-bar').hidden = true;
       setConvertStatus(`已热更新「${name}」（共 ${resp.stats?.count ?? 0} 个节点），原有全客户端订阅链接保持不变。`, 'ok');
       await refreshProfilesList();
     } else {
       const resp = adminView ? await state.api.createProfile(payload) : await state.api.createPublicProfile(payload);
-      $('save-inline-bar').hidden = true;
+      if (adminView) $('save-inline-bar').hidden = true;
       state.linksMasked = true;
-      renderLinksList($('created-links-list'), adminView ? resp.links : { [state.target]: resp.links[state.target] }, {
+      const visibleLinks = adminView
+        ? { ...resp.links, shadowrocketNodes: resp.links.base64 }
+        : selectedTarget === 'shadowrocket'
+          ? { shadowrocketNodes: resp.links.base64, shadowrocket: resp.links.shadowrocket }
+          : { [selectedTarget]: resp.links[selectedTarget] };
+      renderLinksList($('created-links-list'), visibleLinks, {
         profileName: name,
         masked: state.linksMasked,
         onStatus: setConvertStatus,
@@ -411,6 +424,7 @@ async function confirmSaveHosted() {
     setConvertStatus(err instanceof Error ? err.message : '保存托管配置失败', 'error');
   } finally {
     btn.disabled = false;
+    btn.textContent = originalLabel;
   }
 }
 
@@ -480,7 +494,7 @@ async function refreshProfilesList() {
         const r = await state.api.rotateProfile(p.id);
         state.mgrLinksMasked = true;
         $('manager-links-title').textContent = `「${p.name}」的新多客户端订阅链接`;
-        renderLinksList($('manager-links-list'), r.links, {
+        renderLinksList($('manager-links-list'), { ...r.links, shadowrocketNodes: r.links.base64 }, {
           profileName: p.name,
           masked: state.mgrLinksMasked,
           onStatus: setManagerStatus,
@@ -531,7 +545,7 @@ function exitEditingMode() {
   state.editingId = null;
   state.editingName = '';
   if (adminView) $('editing-banner').hidden = true;
-  $('save-inline-bar').hidden = true;
+  if (adminView) $('save-inline-bar').hidden = true;
   syncHostedVisibility();
 }
 
@@ -544,7 +558,7 @@ function clearAllSensitive() {
   $('result-area').hidden = true;
   $('created-links-box').hidden = true;
   $('created-links-list').replaceChildren();
-  $('save-inline-bar').hidden = true;
+  if (adminView) $('save-inline-bar').hidden = true;
   $('save-profile-name').value = '';
   $('input-file').value = '';
   $('input-template-file').value = '';
@@ -653,7 +667,7 @@ async function init() {
 
   // Save hosted links
   $('btn-save-hosted').addEventListener('click', handleSaveHosted);
-  $('btn-confirm-save').addEventListener('click', confirmSaveHosted);
+  if (adminView) $('btn-confirm-save').addEventListener('click', confirmSaveHosted);
   $('btn-toggle-mask').addEventListener('click', () => {
     state.linksMasked = !state.linksMasked;
     setMaskedForList($('created-links-list'), state.linksMasked);

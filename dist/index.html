@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="referrer" content="no-referrer" />
   <title>Vanyu · 通用订阅转换器</title>
-  <script type="module" crossorigin src="./assets/main-DQUTr73h.js"></script>
+  <script type="module" crossorigin src="./assets/main-C8YuGILJ.js"></script>
   <link rel="stylesheet" crossorigin href="./assets/main-mlwoyUpg.css">
 </head>
 <body>
@@ -149,15 +149,15 @@
         <div id="target-pills" class="pill-group" role="tablist" aria-label="目标客户端"></div>
         <p id="target-desc" class="hint"></p>
 
-        <div class="action-row">
-          <button id="btn-generate" class="btn btn-primary" type="button">生成当前客户端配置</button>
-          <button id="btn-save-hosted" class="btn btn-accent" type="button" hidden>生成在线订阅链接</button>
+        <div id="public-hosted-options" hidden>
+          <label class="field-label" for="save-profile-name">订阅名称（选填）</label>
+          <input id="save-profile-name" type="text" maxlength="80" placeholder="Vanyu 订阅" autocomplete="off" />
+          <p class="hint">生成在线链接会将订阅源、节点和规则保存在本服务端，运营者可以访问。链接包含私密授权，请勿分享。公开托管共 10 份，每份最多 3 个上游源、500 个节点。</p>
         </div>
 
-        <div id="save-inline-bar" class="save-bar" hidden>
-          <input id="save-profile-name" type="text" maxlength="80" placeholder="订阅名称（可使用默认名称）" autocomplete="off" />
-          <button id="btn-confirm-save" class="btn btn-primary" type="button">确认生成</button>
-          <p class="hint">在线托管会将订阅源、节点和规则保存在本服务端，服务运营者可以访问。生成的链接含私密访问令牌，请勿分享。只想离线转换请使用「生成当前客户端配置」。公开托管共 10 份，每份最多 3 个上游源、500 个节点，满额时可使用本地转换。</p>
+        <div class="action-row">
+          <button id="btn-save-hosted" class="btn btn-primary" type="button" hidden>生成在线订阅链接</button>
+          <button id="btn-generate" class="btn btn-ghost" type="button">本地生成配置文件</button>
         </div>
 
         <p id="convert-status" class="status-line" role="status" aria-live="polite">准备就绪。</p>

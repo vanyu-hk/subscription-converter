@@ -39,6 +39,7 @@
   - `https://your-host/s/<token>?target=loon`
   - `https://your-host/s/<token>?target=qx`
   - `https://your-host/s/<token>?target=base64`
+- **小火箭使用方式**：首页的节点订阅复制 `?target=base64`；完整节点 + 分流配置在「配置」页导入 `?target=shadowrocket`。
 - **自动定时刷新 + 缓存兜底**：上游订阅按间隔自动刷新，上游临时故障时回退到上次成功缓存的节点，并透传 `subscription-userinfo`、`profile-update-interval`、`profile-title` 响应头。
 - **零外部 Python 依赖**：仅使用 Python 3.8+ 标准库与 SQLite，无须安装 pip 包、Node.js 或 Docker。
 
