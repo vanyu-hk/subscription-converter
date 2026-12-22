@@ -7,11 +7,15 @@
     generate=byId('converter-generate'), partial=byId('converter-partial'), reveal=byId('converter-reveal');
   const rulesMode=byId('converter-rules-mode'), customRules=byId('converter-custom-rules'), ads=byId('converter-ads');
   const mode=()=>document.querySelector('[name="convert-mode"]:checked')?.value;
+  const target=byId('converter-target'),hosted=location.pathname.endsWith('/convert/')&&location.protocol==='https:';
+  const targetLabels={openclash:'OpenClash',verge:'Clash Verge Rev',android:'Clash Meta for Android',mihomo:'Mihomo / Clash Meta'};
+  const targetTips={openclash:'OpenClash：配置管理 → 添加配置订阅。',verge:'Clash Verge Rev：订阅 → 新建 → 远程链接。',android:'Clash Meta Android：配置 → 新建 → URL。',mihomo:'Mihomo 客户端：添加远程配置（订阅 URL）。'};
+  target.addEventListener('change',()=>{invalidate();say('已选择 '+targetLabels[target.value]+'，请生成配置。');});
   let latest='', generation=0;
   const say=(msg,kind='')=>{status.textContent=msg;status.dataset.kind=kind;};
   function invalidate(){
     generation++;latest='';output.value='';result.hidden=true;reveal.open=false;generate.disabled=false;
-    byId('hosting-token').value='';byId('hosting-name').value='';byId('hosting-link').value='';byId('hosting-result').hidden=true;
+    byId('hosting-link').value='';byId('hosting-result').hidden=true;byId('hosting-fields').hidden=true;
   }
   function syncMode(){
     const snap=mode()==='snapshot';
@@ -40,7 +44,7 @@
   });
   byId('converter-template-reset').addEventListener('click',()=>{template.value=DEFAULT_TEMPLATE;group.value=DEFAULT_GROUP;rulesMode.value='system';customRules.value='';ads.checked=false;syncRules();say('已恢复系统智能分流模板。');});
   function clear(){
-    invalidate();urls.value='';source.value='';template.value=DEFAULT_TEMPLATE;group.value=DEFAULT_GROUP;interval.value='3600';include.value='';exclude.value='';partial.checked=false;rulesMode.value='system';customRules.value='';ads.checked=false;syncRules();
+    invalidate();byId('hosting-token').value='';byId('hosting-name').value='';target.value='openclash';byId('advanced-settings').open=false;urls.value='';source.value='';template.value=DEFAULT_TEMPLATE;group.value=DEFAULT_GROUP;interval.value='3600';include.value='';exclude.value='';partial.checked=false;rulesMode.value='system';customRules.value='';ads.checked=false;syncRules();
     byId('converter-source-file').value='';byId('converter-template-file').value='';say('已清空输入、配置和文件选择；已下载、复制或发出的请求无法撤回。');
   }
   byId('converter-clear').addEventListener('click',clear);
@@ -53,6 +57,9 @@
   byId('converter-source-file').addEventListener('change',e=>loadFile(e.target,source));
   byId('converter-template-file').addEventListener('change',e=>loadFile(e.target,template));
   generate.addEventListener('click',async()=>{
+    const token=hosted?byId('hosting-token').value.trim():'';
+    const name=hosted?(byId('hosting-name').value.trim()||targetLabels[target.value]+' 订阅'):'';
+    if(hosted&&!token){say('请输入管理员令牌，即可一键生成私有链接。','error');byId('hosting-token').focus();return;}
     invalidate();const ticket=generation;generate.disabled=true;say('处理中…');
     const opts={template:template.value,groupName:group.value.trim(),include:include.value,exclude:exclude.value,ruleMode:rulesMode.value,customRules:customRules.value,blockAds:rulesMode.value==='system'&&ads.checked};
     try{
@@ -72,38 +79,37 @@
         if(built.insecure)message+=` 注意：${built.insecure} 个新增节点的原配置跳过证书验证。`;
       }
       if(ticket!==generation)return;
-      latest=built.yaml;output.value=latest;result.hidden=false;summary.textContent=message;
-      say('生成成功。先在客户端测试，不要覆盖唯一可用的配置。','ok');
+      latest=built.yaml;output.value=latest;result.hidden=false;summary.textContent=targetLabels[target.value]+' · '+message;
+      if(hosted){
+        byId('hosting-token').value='';
+        await publishProfile({name,token,ticket});
+      }else say('本地配置已生成。完整在线链接需要连接自己的私有托管入口。','ok');
     }catch(err){if(ticket===generation)say(err instanceof Error?err.message:'转换失败。','error');}
     finally{if(ticket===generation)generate.disabled=false;}
   });
   byId('converter-download').addEventListener('click',()=>{
     if(!latest)return;const url=URL.createObjectURL(new Blob([latest],{type:'application/yaml;charset=utf-8'}));
-    const a=document.createElement('a');a.href=url;a.download='vanyu-mihomo.yaml';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);say('已发起本地 YAML 下载。','ok');
+    const a=document.createElement('a');a.href=url;a.download='vanyu-'+target.value+'.yaml';a.click();setTimeout(()=>URL.revokeObjectURL(url),1500);say('已发起本地 YAML 下载。','ok');
   });
   byId('converter-copy').addEventListener('click',async()=>{
     if(!latest)return;
     try{await navigator.clipboard.writeText(latest);say('已复制敏感配置到剪贴板，请妥善保管。','ok');}
     catch{reveal.open=true;output.focus();output.select();say('浏览器不允许自动复制，已选中配置，可手动复制。');}
   });
-  if(location.pathname.endsWith('/convert/')) {
-    byId('hosting-fields').hidden=false;
-    byId('hosting-create').addEventListener('click',async()=>{
-      const btn=byId('hosting-create'),name=byId('hosting-name').value.trim(),token=byId('hosting-token').value.trim(),ticket=generation;
-      byId('hosting-token').value='';
-      if(!latest||!name||!token){say('请生成配置后填写名称和管理员令牌。','error');return;}
-      btn.disabled=true;
-      try{
-        const res=await fetch('../api/profiles',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({name,yaml:latest}),credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'});
-        if(!res.ok)throw Error('托管失败（HTTP '+res.status+'），请检查服务器配置和令牌。');
-        const data=await res.json();
-        if(ticket!==generation)return;
-        const link=new URL(data.url);
-        if(link.protocol!=='https:'||link.origin!==location.origin)throw Error('服务器返回了非当前 HTTPS 站点的链接，请检查路由。');
-        byId('hosting-link').value=link.href;byId('hosting-link').type='password';byId('hosting-result').hidden=false;say('已创建私有托管链接。请仅自己保存。','ok');
-      }catch(e){if(ticket===generation)say(e instanceof Error?e.message:'托管失败。','error');}
-      finally{btn.disabled=false;}
-    });
+  async function publishProfile({name,token,ticket}){
+    try{
+      const res=await fetch('../api/profiles',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify({name,yaml:latest}),credentials:'omit',cache:'no-store',redirect:'error',referrerPolicy:'no-referrer'});
+      if(!res.ok)throw Error('托管失败（HTTP '+res.status+'），请检查服务器配置和令牌。');
+      const data=await res.json();
+      if(ticket!==generation)return;
+      const link=new URL(data.url);
+      if(link.protocol!=='https:'||link.origin!==location.origin)throw Error('服务器返回了非当前 HTTPS 站点的链接，请检查路由。');
+      byId('hosting-link').value=link.href;byId('hosting-link').type='password';byId('hosting-result').hidden=false;byId('hosting-fields').hidden=false;
+      say('已生成完整私有订阅链接。'+targetTips[target.value]+' 请仅自己保存。','ok');
+    }catch(e){if(ticket===generation)say((e instanceof Error?e.message:'托管失败。')+' 本地配置仍可下载。','error');}
+  }
+  if(hosted) {
+    byId('hosting-auth').hidden=false;byId('static-notice').hidden=true;generate.textContent='一键生成订阅链接';
     byId('hosting-reveal').addEventListener('click',()=>{const field=byId('hosting-link');field.type=field.type==='password'?'text':'password';});
     byId('hosting-copy').addEventListener('click',async()=>{const field=byId('hosting-link');if(!field.value)return;try{await navigator.clipboard.writeText(field.value);say('已复制私有链接。','ok');}catch{field.type='text';field.focus();field.select();say('已选中链接，请手动复制。');}});
   }
@@ -113,4 +119,4 @@
 const themeButton=document.querySelector('#theme-toggle');
 if(window.matchMedia('(prefers-color-scheme: dark)').matches)document.documentElement.dataset.theme='dark';
 themeButton.addEventListener('click',()=>document.documentElement.dataset.theme=document.documentElement.dataset.theme==='dark'?'light':'dark');
-if(location.pathname.endsWith('/convert/'))document.querySelector('#hosting-home').hidden=false;
+if(hosted)document.querySelector('#hosting-home').hidden=false;

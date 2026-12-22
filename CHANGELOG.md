@@ -1,5 +1,12 @@
 # 项目修改说明
 
+## 2026-12-22 · 简化订阅入口
+
+- 主界面只保留原订阅、目标客户端和生成按钮；默认自动更新、智能分流，其他设置移入高级选项。
+- 可选择 OpenClash、Clash Verge Rev、Clash Meta Android 或其他 Mihomo 客户端（同一现代 Mihomo YAML 格式，不假装支持旧 Clash / Surge / Shadowrocket 完整规则）。
+- 自有服务器上可一键生成并托管订阅链接；静态 GitHub 页面仅生成本地配置，明确标注不能发布在线链接。
+- 转换器单测、UI 事件逻辑测试、HTTP 托管测试及构建通过；当前本地 Chromium 二进制不可用，未做新版本真实移动端渲染测试。
+
 ## 2026-12-22 · 3x-ui Hysteria2 导出兼容
 
 - 支持 3x-ui 导出的 Hysteria2 显式 security=tls 标记，因为 HY2 本身使用 TLS；拒绝其他安全模式，保留原有 SNI、ALPN 及证书校验设置。使用虚构 URI 回归验证，不提交真实订阅。

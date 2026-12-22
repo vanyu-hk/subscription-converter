@@ -1,18 +1,26 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Vanyu 订阅规则转换</title><link rel="stylesheet" href="./src/style.css"></head>
-<body><header class="site-header"><div class="frame header"><span class="brand">Vanyu · 订阅工具</span><button id="theme-toggle" type="button">切换主题</button></div></header><main class="frame"><section class="intro"><p class="eyebrow">NETWORK / PRIVATE BY DESIGN</p><h1>订阅规则转换</h1><p>Shadowrocket / 3x-ui / Clash 订阅 → Mihomo 配置和私有更新链接。</p><a class="section-link" href="../" id="hosting-home" hidden>返回私有托管管理 →</a></section>  <div class="converter-privacy" aria-label="隐私说明">
-    <strong>本地处理，不设公共中转</strong>
-    <p>订阅链接可能含令牌。此页不保存历史、不经公共中转，也不生成公网托管链接。导出的 YAML 含凭据，请勿分享或上传 GitHub。</p>
-  </div>
-  <div class="converter-panel">
-    <div class="converter-step"><span>01</span><h2>选择转换方式</h2></div>
+<body><header class="site-header"><div class="frame header"><span class="brand">Vanyu · 订阅工具</span><button id="theme-toggle" type="button">切换主题</button></div></header><main class="frame"><section class="intro"><p class="eyebrow">NETWORK / PRIVATE BY DESIGN</p><h1>订阅规则转换</h1><p>粘贴订阅，选择客户端，自动套用默认分流规则。</p><a class="section-link" href="../" id="hosting-home" hidden>返回私有托管管理 →</a></section>  <div class="converter-panel quick-form">
+    <div class="converter-step"><span>01</span><h2>原订阅与目标客户端</h2></div>
+    <label class="converter-label" for="converter-urls">原订阅链接（小火箭、3x-ui、Clash 等，每行一个，最多 8 个）</label>
+    <textarea id="converter-urls" rows="3" placeholder="https://subscription.example.invalid/…" autocomplete="off" autocapitalize="off" spellcheck="false" data-sensitive></textarea>
+    <label class="converter-label" for="converter-target">目标客户端</label>
+    <select id="converter-target" class="converter-select">
+      <option value="openclash">OpenClash（Mihomo 内核）</option>
+      <option value="verge">Clash Verge Rev（Mihomo）</option>
+      <option value="android">Clash Meta for Android</option>
+      <option value="mihomo">其他 Mihomo / Clash Meta 客户端</option>
+    </select>
+    <p class="converter-hint" id="target-hint">默认：系统智能分流，原订阅由客户端自动更新。</p>
+    <p class="privacy-note">🔒 不经第三方转换服务，不保存浏览历史。</p>
+    <details id="advanced-settings" class="converter-template advanced-settings">
+      <summary>高级选项 <span>可选 · 默认无需填写</span></summary>
+      <h3>更新与节点来源</h3>
     <fieldset class="converter-modes">
       <legend class="converter-sr">转换方式</legend>
       <label class="converter-mode"><input type="radio" name="convert-mode" value="provider" checked/><span><strong>客户端自动更新</strong><small>推荐 · 无需网页拉取，客户端按间隔从原地址更新节点。</small></span></label>
       <label class="converter-mode"><input type="radio" name="convert-mode" value="snapshot"/><span><strong>静态节点快照</strong><small>浏览器直接读取订阅，或本地导入节点内容；导出一次性配置。</small></span></label>
     </fieldset>
-    <label class="converter-label" for="converter-urls">原订阅链接（小火箭、3x-ui、Clash 等，每行一个，最多 8 个）</label>
-    <textarea id="converter-urls" rows="3" placeholder="https://subscription.example.invalid/…" autocomplete="off" autocapitalize="off" spellcheck="false" data-sensitive></textarea>
     <p id="provider-hint" class="converter-hint">常见小火箭/3x-ui 节点订阅（URI 列表或 Base64）及 Clash 节点 YAML 可由 Mihomo provider 读取。生成时不拉取链接，由客户端从原地址更新；小火箭完整 .conf 分流配置不是节点订阅。</p>
     <div id="snapshot-fields" hidden>
       <p class="converter-hint">浏览器仅可读取允许跨域的 HTTPS 地址。失败时，请使用客户端自动更新模式，或手动下载源文件后在此导入。</p>
@@ -22,9 +30,7 @@
         <button class="btn btn-ghost" id="converter-example" type="button">加载虚构示例</button></div>
       <label class="converter-check"><input id="converter-partial" type="checkbox"/> 明确允许跳过暂不支持的节点（默认不跳过）</label>
     </div>
-  </div>
-  <div class="converter-panel">
-    <div class="converter-step"><span>02</span><h2>自定义配置与规则</h2></div>
+      <h3>自定义配置与规则</h3>
     <p class="converter-hint">使用下方基础模板，或粘贴自己信任的 YAML。可以使用系统规则，也可以导入可信的完整 YAML（保留原 DNS、策略组、分流）。系统默认会追加节点至独立服务策略组；完整模板模式仅追加到你指定的策略组。</p>
     <label class="converter-label" for="converter-rules-mode">选择分流规则</label>
     <select id="converter-rules-mode" class="converter-select">
@@ -51,27 +57,31 @@
       <div class="converter-actions"><label class="btn btn-ghost file-pick">导入模板文件<input id="converter-template-file" type="file" accept=".yaml,.yml,text/plain,application/yaml"/></label>
         <button type="button" id="converter-template-reset" class="btn btn-ghost">恢复默认模板</button></div>
     </details>
-  </div>
-  <div class="converter-panel">
-    <div class="converter-step"><span>03</span><h2>生成并下载</h2></div>
-    <div class="converter-actions"><button type="button" id="converter-generate" class="btn btn-primary">生成配置</button>
+    </details>
+    <section id="hosting-auth" class="converter-template" hidden>
+      <strong>私有订阅链接</strong>
+      <p class="converter-hint">只发送到自己的 HTTPS 服务器，随机链接可更新或撤销。</p>
+      <label class="converter-label" for="hosting-name">配置名称（选填）</label><input class="hosting-input" id="hosting-name" maxlength="80" autocomplete="off" placeholder="个人订阅">
+      <label class="converter-label" for="hosting-token">管理员令牌</label><input class="hosting-input" id="hosting-token" type="password" autocomplete="off">
+    </section>
+    <p id="static-notice" class="converter-hint">当前是本地转换页面。可生成包含规则与订阅源的 YAML；在线订阅链接须通过自己的私有托管入口生成。</p>
+    <div class="converter-step generate-heading"><span>02</span><h2>生成结果</h2></div>
+    <div class="converter-actions"><button type="button" id="converter-generate" class="btn btn-primary">一键生成配置</button>
       <button type="button" id="converter-clear" class="btn btn-ghost">清空敏感数据</button></div>
     <p id="converter-status" role="status" aria-live="polite" class="converter-status">准备就绪。生成前不会访问订阅地址。</p>
     <div id="converter-result" hidden>
       <div class="converter-summary" id="converter-summary"></div>
       <p class="converter-hint">配置可能含订阅令牌及节点凭据，仅保存在自己设备。默认隐藏内容。</p>
-      <div class="converter-actions"><button class="btn btn-primary" id="converter-download" type="button">下载 YAML</button>
-        <button class="btn btn-ghost" id="converter-copy" type="button">复制配置</button></div>
+
       <section id="hosting-fields" class="converter-template" hidden>
-        <strong>托管到自己的服务器（可选）</strong>
-        <p class="converter-hint">仅将此配置发送到当前自有服务器的管理接口；需要管理员令牌。生成的在线链接即读取授权，不能公开。</p>
-        <label class="converter-label" for="hosting-name">配置名称</label><input class="hosting-input" id="hosting-name" maxlength="80" autocomplete="off" placeholder="个人 Mihomo">
-        <label class="converter-label" for="hosting-token">管理员令牌</label><input class="hosting-input" id="hosting-token" type="password" autocomplete="off">
-        <button class="btn btn-primary" id="hosting-create" type="button">生成私有托管链接</button>
+        <strong>你的完整订阅链接</strong>
+        <p class="converter-hint">含分流配置及订阅源，客户端导入后自动更新节点（静态快照除外）。链接即读取授权，请勿公开。</p>
         <div id="hosting-result" hidden>
           <label class="converter-label" for="hosting-link">私有读取链接（请仅自己保存）</label><input class="hosting-input" id="hosting-link" type="password" readonly autocomplete="off">
           <div class="converter-actions"><button id="hosting-reveal" class="btn btn-ghost" type="button">显示/隐藏</button><button id="hosting-copy" class="btn btn-ghost" type="button">复制链接</button><a class="section-link" href="../">管理、更新与撤销 →</a></div>
         </div></section>
+      <div class="converter-actions"><button class="btn btn-primary" id="converter-download" type="button">下载 YAML</button>
+        <button class="btn btn-ghost" id="converter-copy" type="button">复制配置</button></div>
       <details id="converter-reveal" class="converter-template"><summary>查看敏感配置（含凭据，谨慎展开）</summary>
         <textarea id="converter-output" readonly rows="13" autocomplete="off" spellcheck="false" data-sensitive></textarea></details>
     </div>
@@ -79,10 +89,10 @@
   <section class="converter-panel converter-help">
     <h2>怎么使用？</h2>
     <ol>
-      <li>推荐选择客户端自动更新，从小火箭或其他客户端复制原订阅 URL。若不自定义直接使用系统默认智能分流。</li>
-      <li>点击生成，下载 YAML，在支持 Mihomo provider 的客户端中导入本地配置。</li>
+      <li>粘贴从小火箭或 3x-ui 复制的订阅 URL，选择目标客户端。默认自动更新、系统智能分流。</li>
+      <li>在自己的服务器上点击生成订阅链接，复制到目标客户端；静态页面仅可下载 YAML 本地导入。</li>
       <li>初次导入更新 provider 并测试节点。静态快照支持常见 VLESS、VMess、Trojan、Shadowsocks/SSR、Hysteria2、TUIC URI；未知参数会提示、不静默删除。</li>
     </ol>
-    <p>自动更新模式尚未读取源内容，无法提前保证订阅可用；快照仅做结构转换，不能替代真实连接测试。生成的 YAML 不会自动发布成远程订阅链接。<a href="https://wiki.metacubex.one/en/config/proxy-providers/content/" target="_blank" rel="noopener noreferrer">Mihomo 格式说明</a></p>
+    <p>自动更新模式尚未读取源内容，无法提前保证订阅可用；快照仅做结构转换，不能替代真实连接测试。私有托管会生成独立读取链接；第三方公共服务器不会收到配置。<a href="https://wiki.metacubex.one/en/config/proxy-providers/content/" target="_blank" rel="noopener noreferrer">Mihomo 格式说明</a></p>
   </section>
 </main><script type="module" src="./src/main.js"></script></body></html>

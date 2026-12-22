@@ -4,6 +4,8 @@
 
 ## 使用方式
 
+主界面粘贴原订阅、选择目标客户端即可生成，默认使用自动更新及系统智能分流；高级设置按需展开。OpenClash、Clash Verge Rev、Clash Meta for Android 和其他现代 Mihomo 客户端使用同一种 YAML 格式，页面给出相应客户端的导入指引。托管版输入管理员令牌后可一键生成完整私有订阅链接；GitHub Pages 静态版只能生成本地 YAML，不会向第三方发布链接。
+
 - **客户端自动更新**：输入 HTTPS 订阅，可添加多个源及关键词，选择策略组、编辑可信的 YAML 模板，生成带 `proxy-providers` 的配置。网页不访问原订阅地址，Mihomo 客户端按配置间隔直接获取原源。支持格式以 [Mihomo provider 文档](https://wiki.metacubex.one/en/config/proxy-providers/content/) 为准。
 - **静态快照**：浏览器直拉允许 CORS 的 HTTPS 订阅或导入本地 YAML、Base64、分享链接。VLESS/VMess/Trojan/SS/SSR/Hysteria2/TUIC 常见 URI 采用显式参数映射，未知格式默认不导出；含链式依赖或复杂特殊参数的节点建议使用原生模板或客户端 provider。快照不自动刷新。
 - **私有托管**：自己的服务器保存已生成 YAML，提供随机只读链接。在自有服务器的转换页生成 YAML 后，可直接输入管理员令牌创建私有链接；也可在管理页导入文件、替换、轮换或立即撤销；替换配置保留原地址。服务端不拉取任意外部资源，不充当中转或开放代理。对于原生 provider 配置，真正的节点更新仍由支持该功能的客户端直接读取原订阅。
