@@ -60,6 +60,8 @@ npm run build
 
 ```bash
 bash server/install.sh 'https://your-own-host.example/private-subs' 27891
+# 如系统的默认 Python 太旧，使用并存的较新版本（不更改系统默认）
+# PYTHON_BIN=python3.11 bash server/install.sh 'https://your-own-host.example/private-subs' 27891
 ```
 
 服务仅监听 `127.0.0.1:27891`，默认内存上限 96 MiB，管理员令牌保存在 `/etc/vanyu-subs/admin.token`（权限 `0640`）。

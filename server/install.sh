@@ -15,12 +15,13 @@ etc=/etc/vanyu-subs
 state=/var/lib/vanyu-subs
 unit=/etc/systemd/system/vanyu-subs.service
 
-command -v python3 >/dev/null && command -v systemctl >/dev/null && command -v useradd >/dev/null || {
+python_bin="${PYTHON_BIN:-python3}"
+command -v "$python_bin" >/dev/null && command -v systemctl >/dev/null && command -v useradd >/dev/null || {
   echo 'Python 3, systemd and useradd required.' >&2
   exit 1
 }
 
-python3 - "$base" "$port" <<'PY'
+"$python_bin" - "$base" "$port" <<'PY'
 import sys, socket, re
 from urllib.parse import urlsplit
 assert sys.version_info >= (3, 8), 'Python 3.8+ required'
@@ -76,7 +77,7 @@ chown -R root:root "$app"
 chmod -R a-w "$app"
 
 umask 077
-python3 - "$etc/admin.token" <<'PY'
+"$python_bin" - "$etc/admin.token" <<'PY'
 import sys, secrets, os
 fd = os.open(sys.argv[1], os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
 with os.fdopen(fd, 'w') as f:
@@ -88,7 +89,7 @@ chmod 0640 "$etc/admin.token"
 printf 'PUBLIC_BASE=%s\nPORT=%s\n' "$base" "$port" > "$etc/host.env"
 chmod 0600 "$etc/host.env"
 
-py="$(command -v python3)"
+py="$(command -v "$python_bin")"
 cat > "$unit" <<UNIT
 [Unit]
 Description=Vanyu universal private subscription converter & host
@@ -126,7 +127,7 @@ chmod 0644 "$unit"
 systemctl daemon-reload
 systemctl enable --now "$service"
 
-python3 - "$port" <<'PY'
+"$python_bin" - "$port" <<'PY'
 import json, sys, time, urllib.request
 for _ in range(10):
     try:
