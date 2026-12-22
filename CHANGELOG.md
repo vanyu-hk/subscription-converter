@@ -1,5 +1,11 @@
 # 项目修改说明
 
+## 2026-12-22 · v2.0 小内存 VPS 部署安全加固
+
+- 上游响应解压前后均限制体积，拒绝非法压缩流与非公网/IPv6 转换地址；总拉取预算限制，保护小内存机器。
+- 公开订阅请求遵守刷新 TTL，手动刷新通过认证管理 API；缓存刷新互斥、失败退避，部分源失败时保留上次整份有效缓存。
+- 后端并发限制降为4（公开自动刷新互斥），保留既有认证和 HTTPS 约束。
+
 ## 2026-12-22 · v2.0 通用多客户端订阅转换与动态托管重构
 
 - **通用多格式输入**：支持 VLESS (Reality/flow/WS/gRPC/H2/XHTTP)、VMess (V2RayN/Shadowrocket)、Trojan、SS (SIP002/Legacy/插件)、SSR、Hysteria2/Hysteria、TUIC v4/v5、WireGuard、AnyTLS、SOCKS5、HTTP、Base64、Clash/Mihomo YAML、sing-box JSON、Surge/Shadowrocket/Loon `.conf` 与 Quantumult X。

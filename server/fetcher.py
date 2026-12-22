@@ -1,10 +1,10 @@
 """SSRF-hardened HTTPS upstream subscription fetcher (Python stdlib only)."""
 
-import gzip
 import http.client
 import ipaddress
 import socket
 import ssl
+import time
 import zlib
 from urllib.parse import urljoin, urlsplit
 
@@ -14,6 +14,8 @@ DEFAULT_TIMEOUT = 12
 DEFAULT_USER_AGENT = "clash-verge/v2.0.0"
 
 _CGNAT_NET = ipaddress.ip_network("100.64.0.0/10")
+_IPV6_TRANSITION_NETS = tuple(ipaddress.ip_network(n) for n in
+    ("64:ff9b::/96","64:ff9b:1::/48","2002::/16","2001::/32"))
 
 
 class FetchError(Exception):
@@ -31,13 +33,15 @@ def validate_public_ip(ip_str):
         ip = ip.ipv4_mapped
 
     if (
-        ip.is_private
+        not ip.is_global
+        or ip.is_private
         or ip.is_loopback
         or ip.is_link_local
         or ip.is_multicast
         or ip.is_reserved
         or ip.is_unspecified
         or (isinstance(ip, ipaddress.IPv4Address) and ip in _CGNAT_NET)
+        or (isinstance(ip, ipaddress.IPv6Address) and any(ip in net for net in _IPV6_TRANSITION_NETS))
     ):
         raise FetchError("Blocked non-public upstream IP address")
     return str(ip)
@@ -90,17 +94,30 @@ class _PinnedHTTPSConnection(http.client.HTTPSConnection):
         self.sock = self._context.wrap_socket(sock, server_hostname=self._sni_hostname)
 
 
-def _decode_body(raw_bytes, content_encoding):
+def _decode_body(raw_bytes, content_encoding, max_bytes=MAX_FETCH_BYTES):
     enc = (content_encoding or "").lower().strip()
-    if enc == "gzip":
-        raw_bytes = gzip.decompress(raw_bytes)
-    elif enc == "deflate":
-        try:
-            raw_bytes = zlib.decompress(raw_bytes)
-        except zlib.error:
-            raw_bytes = zlib.decompress(raw_bytes, -zlib.MAX_WBITS)
-    if len(raw_bytes) > MAX_FETCH_BYTES:
-        raise FetchError("Decompressed upstream response exceeds 2 MiB limit")
+    if len(raw_bytes) > max_bytes:
+        raise FetchError("Upstream body exceeds limit")
+    def inflate(wbits):
+        decoder = zlib.decompressobj(wbits)
+        out = decoder.decompress(raw_bytes, max_bytes + 1)
+        if len(out) > max_bytes or decoder.unconsumed_tail:
+            raise FetchError("Decompressed upstream response exceeds limit")
+        if not decoder.eof or decoder.unused_data:
+            raise FetchError("Invalid or concatenated compressed response")
+        return out
+    try:
+        if enc == "gzip":
+            raw_bytes = inflate(16 + zlib.MAX_WBITS)
+        elif enc == "deflate":
+            try:
+                raw_bytes = inflate(zlib.MAX_WBITS)
+            except zlib.error:
+                raw_bytes = inflate(-zlib.MAX_WBITS)
+        elif enc not in ("", "identity"):
+            raise FetchError("Unsupported upstream compression")
+    except zlib.error as exc:
+        raise FetchError("Invalid compressed upstream response") from exc
     return raw_bytes.decode("utf-8", errors="replace")
 
 
@@ -111,8 +128,11 @@ def fetch_upstream(raw_url, *, timeout=DEFAULT_TIMEOUT, max_bytes=MAX_FETCH_BYTE
     """
     current_url = str(raw_url or "").strip()
     ssl_ctx = ssl.create_default_context()
+    deadline = time.monotonic() + timeout
 
     for _hop in range(MAX_REDIRECTS + 1):
+        if time.monotonic() >= deadline:
+            raise FetchError("Upstream fetch timeout")
         parsed, port = validate_upstream_url(current_url)
         ips = resolve_public_ips(parsed.hostname, port, resolver=resolver)
         target_ip = ips[0][1]
@@ -121,7 +141,7 @@ def fetch_upstream(raw_url, *, timeout=DEFAULT_TIMEOUT, max_bytes=MAX_FETCH_BYTE
         if parsed.query:
             path = f"{path}?{parsed.query}"
 
-        conn = _PinnedHTTPSConnection(target_ip, parsed.hostname, port, timeout=timeout, context=ssl_ctx)
+        conn = _PinnedHTTPSConnection(target_ip, parsed.hostname, port, timeout=max(0.1, deadline-time.monotonic()), context=ssl_ctx)
         try:
             headers = {
                 "Host": parsed.netloc,
@@ -151,7 +171,9 @@ def fetch_upstream(raw_url, *, timeout=DEFAULT_TIMEOUT, max_bytes=MAX_FETCH_BYTE
             chunks = []
             total = 0
             while True:
-                chunk = resp.read(32768)
+                if time.monotonic() >= deadline:
+                    raise FetchError("Upstream fetch timeout")
+                chunk = resp.read1(32768)
                 if not chunk:
                     break
                 total += len(chunk)
@@ -162,7 +184,9 @@ def fetch_upstream(raw_url, *, timeout=DEFAULT_TIMEOUT, max_bytes=MAX_FETCH_BYTE
             raw_bytes = b"".join(chunks)
             userinfo = (resp.getheader("subscription-userinfo") or "").strip()
             encoding = resp.getheader("Content-Encoding") or ""
-            return _decode_body(raw_bytes, encoding), userinfo
+            if len(userinfo) > 1024 or not all(32 <= ord(c) < 127 for c in userinfo):
+                userinfo = ""
+            return _decode_body(raw_bytes, encoding, max_bytes), userinfo
         except FetchError:
             raise
         except Exception as exc:

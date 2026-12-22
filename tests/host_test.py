@@ -1,6 +1,8 @@
 """Comprehensive tests for Python converter, YAML parser, SSRF fetcher, and multi-client HTTP server."""
 
 import base64
+import gzip
+import zlib
 import http.client
 import json
 import secrets
@@ -44,6 +46,17 @@ class TestFetcherSSRF(unittest.TestCase):
                 fetcher.validate_public_ip(bad_ip)
         self.assertEqual(fetcher.validate_public_ip("1.1.1.1"), "1.1.1.1")
         self.assertEqual(fetcher.validate_public_ip("2606:4700:4700::1111"), "2606:4700:4700::1111")
+
+    def test_bounded_decompression(self):
+        data = b"demo subscriptions"
+        self.assertEqual(fetcher._decode_body(gzip.compress(data), "gzip", 64), data.decode())
+        self.assertEqual(fetcher._decode_body(zlib.compress(data), "deflate", 64), data.decode())
+        for enc, compressed in (("gzip", gzip.compress(b"A"*65536)), ("deflate", zlib.compress(b"A"*65536))):
+            with self.assertRaises(fetcher.FetchError):
+                fetcher._decode_body(compressed, enc, 1024)
+        for bad_ip in ("64:ff9b::a00:1", "2002:7f00:1::", "2001::1"):
+            with self.assertRaises(fetcher.FetchError):
+                fetcher.validate_public_ip(bad_ip)
 
     def test_blocks_bad_schemes_and_private_resolution(self):
         with self.assertRaises(fetcher.FetchError):
@@ -240,6 +253,18 @@ class TestMultiClientHost(unittest.TestCase):
         # Delete revokes immediately
         self.assertEqual(self.req("DELETE", f"/api/profiles/{ident}", True)[0], 200)
         self.assertEqual(self.req("GET", new_base)[0], 404)
+
+    def test_read_link_cannot_bypass_refresh_ttl(self):
+        st, body, _ = self.req("POST", "/api/profiles", True, {
+            "name": "TTL", "sources": ["https://upstream.example.invalid/sub"],
+            "options": {"refreshInterval": 1800}
+        })
+        self.assertEqual(st, 201)
+        path = json.loads(body)["links"]["auto"].split("/private-subs", 1)[1]
+        calls = self.upstream_calls
+        self.assertEqual(self.req("GET", path + "?target=clash&refresh=1")[0], 200)
+        self.assertEqual(self.req("HEAD", path + "?target=clash&refresh=1")[0], 200)
+        self.assertEqual(self.upstream_calls, calls)
 
     def test_v1_database_migration_and_legacy_payload(self):
         # Create a v1 SQLite database and ensure Store migrates it cleanly

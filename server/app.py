@@ -297,12 +297,21 @@ class Store:
 def collect_nodes(sources, inline_content, options, fetcher=fetch_upstream):
     """Fetch upstream URLs (safely) + parse inline content -> normalized, filtered IR nodes."""
     raw_texts = []
+    total_bytes = 0
+    deadline = time.monotonic() + 30
     warnings = []
     userinfo = ""
 
     for idx, url in enumerate(sources or []):
+        if time.monotonic() >= deadline:
+            warnings.append("上游拉取总时限已达")
+            break
         try:
             body, uinfo = fetcher(url)
+            total_bytes += len(body.encode("utf-8"))
+            if total_bytes > 2 * MAX_BYTES:
+                warnings.append("订阅总数据量超过限制")
+                break
             raw_texts.append(body)
             if uinfo and not userinfo:
                 userinfo = uinfo
@@ -310,7 +319,10 @@ def collect_nodes(sources, inline_content, options, fetcher=fetch_upstream):
             warnings.append(f"上游订阅 {idx + 1} 拉取失败：{exc}")
 
     if inline_content and inline_content.strip():
-        raw_texts.append(inline_content)
+        if total_bytes + len(inline_content.encode("utf-8")) <= 2 * MAX_BYTES:
+            raw_texts.append(inline_content)
+        else:
+            warnings.append("订阅总数据量超过限制")
 
     all_nodes = []
     issues = []
@@ -352,7 +364,9 @@ class BoundedServer(ThreadingMixIn, HTTPServer):
         self.admin = admin.encode("ascii")
         self.base, self.origin = normalize_base(base)
         self.fetcher = fetcher or fetch_upstream
-        self.slots = threading.BoundedSemaphore(12)
+        self.slots = threading.BoundedSemaphore(4)
+        self.refresh_lock = threading.Lock()
+        self.refresh_attempts = {}
         super().__init__(addr, handler)
 
     def process_request(self, request, address):
@@ -539,7 +553,7 @@ class Handler(BaseHTTPRequestHandler):
 
         q = query_params or {}
         raw_target = (q.get("target") or [""])[0]
-        force_refresh = (q.get("refresh") or [""])[0] in ("1", "true")
+        # A reader credential is not permission to bypass TTL; authenticated manager has a refresh endpoint.
 
         if raw_target:
             target_id = normalize_target(raw_target)
@@ -554,17 +568,35 @@ class Handler(BaseHTTPRequestHandler):
         nodes = json.loads(row["cached_nodes_json"] or "[]")
         userinfo = row["userinfo"] or ""
 
-        # Refresh upstream sources when stale or forced
-        if sources:
+        # Respect refresh TTL, serialize public refreshes, and preserve last complete cache on partial failure.
+        if sources and self.command == "GET":
             age = time.time() - parse_utc_epoch(row["cached_at"])
-            if force_refresh or not nodes or age >= options["refreshInterval"]:
-                fresh_nodes, fresh_uinfo, _issues, _warns, _d, _f = collect_nodes(
-                    sources, inline_content, options, fetcher=self.server.fetcher
-                )
-                if fresh_nodes:
-                    nodes = fresh_nodes
-                    userinfo = fresh_uinfo or userinfo
-                    self.server.store.update_cache(row["id"], nodes, userinfo)
+            if (not nodes or age >= options["refreshInterval"]) and self.server.refresh_lock.acquire(False):
+                try:
+                    now = time.monotonic()
+                    attempts = self.server.refresh_attempts
+                    for ident, attempted in list(attempts.items()):
+                        if now - attempted >= 300:
+                            attempts.pop(ident, None)
+                    if row["id"] not in attempts:
+                        current = self.server.store.get_by_id(row["id"])
+                        if current and current["config_json"] == row["config_json"]:
+                            current_age = time.time() - parse_utc_epoch(current["cached_at"])
+                            if current["cached_at"] != row["cached_at"]:
+                                nodes = json.loads(current["cached_nodes_json"] or "[]")
+                                userinfo = current["userinfo"] or userinfo
+                            if not nodes or current_age >= options["refreshInterval"]:
+                                attempts[row["id"]] = now
+                                fresh_nodes, fresh_uinfo, issues, warns, _d, _f = collect_nodes(
+                                    sources, inline_content, options, fetcher=self.server.fetcher
+                                )
+                                latest = self.server.store.get_by_id(row["id"])
+                                if fresh_nodes and not warns and not issues and latest and latest["config_json"] == row["config_json"]:
+                                    nodes = fresh_nodes
+                                    userinfo = fresh_uinfo or userinfo
+                                    self.server.store.update_cache(row["id"], nodes, userinfo)
+                finally:
+                    self.server.refresh_lock.release()
 
         # Serve legacy raw YAML verbatim when requested as clash and no parsed nodes exist (e.g. proxy-provider YAML)
         if legacy_yaml and target_id == "clash" and not sources and not inline_content:
@@ -739,8 +771,8 @@ class Handler(BaseHTTPRequestHandler):
                     nodes, userinfo, issues, warnings, _d, _f = collect_nodes(
                         cfg.get("sources") or [], cfg.get("inlineContent") or "", options, fetcher=self.server.fetcher
                     )
-                    if not nodes:
-                        self.error(502, warnings[0] if warnings else "刷新失败，未获取到节点")
+                    if not nodes or warnings or issues:
+                        self.error(502, "刷新未完整成功，已保留上次有效缓存")
                         return
                     self.server.store.update_cache(ident, nodes, userinfo)
                     self.reply(200, {"ok": True, "stats": summarize_nodes(nodes), "issues": issues, "warnings": warnings})
