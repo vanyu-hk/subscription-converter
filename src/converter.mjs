@@ -235,7 +235,8 @@ export function parseURI(uri) {
     return p;
   }
   if(type==='hysteria2') {
-    limitParams(q,['sni','insecure','allowInsecure','obfs','obfs-password','alpn']);
+    limitParams(q,['sni','insecure','allowInsecure','obfs','obfs-password','alpn','security']);
+    if(q.has('security')&&q.get('security')!=='tls')fail('HY2 需要 TLS，不能转换其他安全模式');
     p.password=asString(unw(u.username)+(u.password?':'+unw(u.password):''),'HY2 密码');
     attr(p,'sni',q.get('sni'));
     if(truth(q.get('insecure'))||truth(q.get('allowInsecure')))p['skip-cert-verify']=true;

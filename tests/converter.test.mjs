@@ -102,3 +102,8 @@ assert.equal(systemSnap['proxy-groups'].find(g=>g.name==='台湾节点')['empty-
 assert.equal(systemProvider['proxy-groups'].find(g=>g.name==='节点选择')['empty-fallback'],'REJECT');
 assert(systemSnap['proxy-groups'].find(g=>g.name==='Claude').proxies.includes('示例-US'));
 console.log('PASS: TUIC/SSR inputs, 20 policy groups, system default / blank fallback, quick custom routing, full YAML template, ad option, provider and snapshot policy references');
+
+const hy3xui=parseURI('hysteria2://DEMO-ONLY@[2001:db8::2]:35443?alpn=h3&security=tls&sni=example.invalid#HY2');
+assert.equal(hy3xui.type,'hysteria2');assert.equal(hy3xui.sni,'example.invalid');assert.deepEqual(hy3xui.alpn,['h3']);assert.equal(hy3xui['skip-cert-verify'],undefined);
+assert.throws(()=>parseURI('hy2://DEMO-ONLY@example.invalid:443?security=none'),/需要 TLS/);
+console.log('PASS: 3x-ui HY2 explicit TLS marker, strict certificate verification, invalid security rejection');

@@ -1,5 +1,9 @@
 # 项目修改说明
 
+## 2026-12-22 · 3x-ui Hysteria2 导出兼容
+
+- 支持 3x-ui 导出的 Hysteria2 显式 security=tls 标记，因为 HY2 本身使用 TLS；拒绝其他安全模式，保留原有 SNI、ALPN 及证书校验设置。使用虚构 URI 回归验证，不提交真实订阅。
+
 ## 2026-12-22 · 默认分流与跨客户端输入完善
 
 - 明确输入常见格式（Shadowrocket / 3x-ui 的 URI 或 Base64 节点订阅、Mihomo YAML），目标为 Clash Meta / Mihomo / OpenClash。完整客户端专有配置不视为节点订阅，不保证跨内核无损兼容。
