@@ -13,6 +13,7 @@ import {
 import { ServerClient, buildClientImportUrl, probeServer } from './api.js';
 
 const $ = (id) => document.getElementById(id);
+const adminView = Boolean($('view-links'));
 
 const LINK_LABELS = [
   { key: 'auto', label: '通用自适应链接', sub: '按客户端 User-Agent 自动识别格式' },
@@ -23,6 +24,7 @@ const LINK_LABELS = [
   { key: 'loon', label: 'Loon', sub: 'Loon 完整 .conf（含节点与分流）' },
   { key: 'qx', label: 'Quantumult X', sub: '含 [server_local] + [policy] + [filter_local]' },
   { key: 'base64', label: 'Base64 节点源', sub: 'V2RayN / Nekoray 通用节点订阅' },
+  { key: 'uri', label: 'URI 节点源', sub: '原始分享链接列表' },
 ];
 
 const state = {
@@ -341,14 +343,16 @@ function syncHostedVisibility() {
   $('btn-save-hosted').hidden = !state.hosted;
   $('btn-save-hosted').textContent = state.editingId
     ? '更新托管配置（原链接不变）'
-    : '保存并生成多客户端订阅链接';
-  $('manager-body').hidden = !authed;
-  $('btn-logout').hidden = !authed;
+    : '生成在线订阅链接';
+  if (adminView) {
+    $('manager-body').hidden = !authed;
+    $('btn-logout').hidden = !authed;
+  }
 }
 
 async function handleSaveHosted() {
   if (!state.hosted) return;
-  if (!state.api.isAuthenticated()) {
+  if (adminView && !state.api.isAuthenticated()) {
     switchTab('links');
     setManagerStatus('请先输入管理员令牌连接服务端，然后再保存托管订阅。', 'error');
     $('admin-token').focus();
@@ -356,6 +360,8 @@ async function handleSaveHosted() {
   }
   if (state.editingId) {
     $('save-profile-name').value = state.editingName;
+  } else if (!adminView && !$('save-profile-name').value.trim()) {
+    $('save-profile-name').value = 'Vanyu 订阅';
   }
   $('save-inline-bar').hidden = false;
   $('save-profile-name').focus();
@@ -389,16 +395,16 @@ async function confirmSaveHosted() {
       setConvertStatus(`已热更新「${name}」（共 ${resp.stats?.count ?? 0} 个节点），原有全客户端订阅链接保持不变。`, 'ok');
       await refreshProfilesList();
     } else {
-      const resp = await state.api.createProfile(payload);
+      const resp = adminView ? await state.api.createProfile(payload) : await state.api.createPublicProfile(payload);
       $('save-inline-bar').hidden = true;
       state.linksMasked = true;
-      renderLinksList($('created-links-list'), resp.links, {
+      renderLinksList($('created-links-list'), adminView ? resp.links : { [state.target]: resp.links[state.target] }, {
         profileName: name,
         masked: state.linksMasked,
         onStatus: setConvertStatus,
       });
       $('created-links-box').hidden = false;
-      setConvertStatus(`已创建「${name}」（共 ${resp.stats?.count ?? 0} 个节点），下方为全客户端订阅链接。`, 'ok');
+      setConvertStatus(`已创建「${name}」（共 ${resp.stats?.count ?? 0} 个节点），下方为订阅链接，可复制到客户端。`, 'ok');
       await refreshProfilesList();
     }
   } catch (err) {
@@ -524,7 +530,7 @@ function loadProfileIntoEditor(detail) {
 function exitEditingMode() {
   state.editingId = null;
   state.editingName = '';
-  $('editing-banner').hidden = true;
+  if (adminView) $('editing-banner').hidden = true;
   $('save-inline-bar').hidden = true;
   syncHostedVisibility();
 }
@@ -568,8 +574,10 @@ async function init() {
   syncRuleModeUI();
 
   // Tabs
-  $('tab-convert').addEventListener('click', () => switchTab('convert'));
-  $('tab-links').addEventListener('click', () => switchTab('links'));
+  if (adminView) {
+    $('tab-convert').addEventListener('click', () => switchTab('convert'));
+    $('tab-links').addEventListener('click', () => switchTab('links'));
+  }
 
   // Options & File Import
   $('opt-rule-mode').addEventListener('change', syncRuleModeUI);
@@ -580,7 +588,7 @@ async function init() {
     runConvert();
   });
   $('btn-clear').addEventListener('click', clearAllSensitive);
-  $('cancel-edit').addEventListener('click', exitEditingMode);
+  if (adminView) $('cancel-edit').addEventListener('click', exitEditingMode);
 
   $('input-file').addEventListener('change', async (e) => {
     const file = e.target.files?.[0];
@@ -655,6 +663,7 @@ async function init() {
   });
 
   // Server Manager Auth
+  if (adminView) {
   $('btn-login').addEventListener('click', async () => {
     const token = $('admin-token').value.trim();
     $('admin-token').value = '';
@@ -686,9 +695,11 @@ async function init() {
     $('manager-links-card').hidden = true;
   });
 
+  }
+
   window.addEventListener('pagehide', () => {
     clearAllSensitive();
-    logoutManager();
+    if (adminView) logoutManager();
   });
 
   // Detect self-hosted backend
@@ -697,8 +708,8 @@ async function init() {
   if (state.hosted) {
     $('env-badge').textContent = '自有服务端模式';
     $('env-badge').className = 'badge badge-ok';
-    $('urls-hint').textContent = '已检测到自有服务端：连接管理员令牌后，后端可直接安全拉取上游订阅并生成多客户端自动刷新订阅链接。';
-  } else {
+    $('urls-hint').textContent = adminView ? '连接管理员后可拉取上游订阅并生成在线链接。' : '在线订阅链接由自建服务端拉取并按间隔刷新；本地转换不上传内容。';
+  } else if (adminView) {
     $('server-hint').textContent = '当前为静态页面（例如 GitHub Pages），仅提供本地离线转换与配置文件下载。如需生成在线多客户端订阅链接，请部署仓库中的 server/app.py。';
     $('btn-login').disabled = true;
     $('admin-token').disabled = true;

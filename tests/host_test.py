@@ -145,6 +145,37 @@ class TestMultiClientHost(unittest.TestCase):
         finally:
             conn.close()
 
+    def test_public_creation_isolated_from_admin(self):
+        if (host.STATIC_ROOT / "admin.html").exists():
+            status, page, _ = self.req("GET", "/")
+            self.assertEqual(status, 200)
+            self.assertNotIn(b'id="tab-links"', page)
+            self.assertNotIn(b'id="admin-token"', page)
+            status, page, _ = self.req("GET", "/admin.html")
+            self.assertEqual(status, 200)
+            self.assertIn(b'id="admin-token"', page)
+        self.assertEqual(self.req("GET", "/api/profiles")[0], 401)
+        data = {"name": "Public demo", "inlineContent": SAMPLE_URIS, "sources": []}
+        self.assertEqual(self.req("POST", "/api/public/profiles", obj=data)[0], 403)
+        self.assertEqual(self.req("GET", "/api/public/profiles")[0], 405)
+        headers = {"Origin": self.server.origin}
+        status, body, _ = self.req("POST", "/api/public/profiles", obj=data, headers=headers)
+        self.assertEqual(status, 201)
+        links = json.loads(body)["links"]
+        token_path = "/" + links["clash"].split("/s/", 1)[1]
+        status, content, _ = self.req("GET", "/s" + token_path)
+        self.assertEqual(status, 200)
+        self.assertEqual(len(simple_yaml.load_yaml(content.decode())["proxies"]), 6)
+        self.assertEqual(self.req("GET", "/api/profiles")[0], 401)
+        self.assertEqual(self.store.list()[0]["name"], "Public demo")
+        self.assertEqual(self.req("POST", "/api/public/profiles", obj=data, headers=headers)[0], 201)
+        self.assertEqual(self.req("POST", "/api/public/profiles", obj=data, headers=headers)[0], 429)
+        for _ in range(host.MAX_PUBLIC_PROFILES - 2):
+            self.store.create("Public quota", {}, [], public=True)
+        self.server.public_create_times.clear()
+        self.assertEqual(self.req("POST", "/api/public/profiles", obj=data, headers=headers)[0], 429)
+        self.assertEqual(self.req("POST", "/api/profiles", auth=True, obj=data)[0], 201)
+
     def test_multi_client_subscription_lifecycle(self):
         self.assertEqual(self.req("GET", "/healthz")[0], 200)
         self.assertEqual(self.req("GET", "/api/info")[0], 200)

@@ -78,6 +78,17 @@ export class ServerClient {
     return this.request('./api/profiles', { method: 'POST', body: payload });
   }
 
+  async createPublicProfile(payload) {
+    const res = await fetch('./api/public/profiles', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload), credentials: 'omit', cache: 'no-store',
+      redirect: 'error', referrerPolicy: 'no-referrer',
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `请求失败 (HTTP ${res.status})`);
+    return data;
+  }
+
   updateProfile(id, payload) {
     return this.request(`./api/profiles/${id}`, { method: 'PUT', body: payload });
   }

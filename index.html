@@ -15,10 +15,6 @@
         <span class="brand">Vanyu 通用订阅转换</span>
         <span id="env-badge" class="badge badge-muted">本地离线模式</span>
       </div>
-      <nav class="nav-tabs" aria-label="主功能切换">
-        <button id="tab-convert" class="nav-tab active" type="button" data-tab="convert">订阅转换</button>
-        <button id="tab-links" class="nav-tab" type="button" data-tab="links">托管链接管理</button>
-      </nav>
       <button id="theme-toggle" class="btn btn-sm btn-ghost" type="button" aria-label="切换深浅色主题">深/浅色</button>
     </div>
   </header>
@@ -35,14 +31,6 @@
 
     <!-- ==================== TAB 1: CONVERTER ==================== -->
     <div id="view-convert">
-      <div id="editing-banner" class="banner" hidden>
-        <div>
-          <strong>正在编辑托管配置：<span id="editing-name"></span></strong>
-          <span class="muted">保存后将热更新配置内容，原多客户端订阅链接保持不变。</span>
-        </div>
-        <button id="cancel-edit" class="btn btn-sm btn-ghost" type="button">退出编辑</button>
-      </div>
-
       <!-- STEP 1: SOURCES -->
       <section class="card">
         <div class="card-head">
@@ -55,7 +43,7 @@
 
         <label class="field-label" for="input-urls">上游订阅链接（HTTPS，每行一个，最多 16 个）</label>
         <textarea id="input-urls" rows="3" placeholder="https://example.invalid/sub?token=..." autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
-        <p id="urls-hint" class="hint">连接自有服务端后，后端会安全拉取上游订阅并定期刷新；纯浏览器模式仅支持开启 CORS 的链接，否则请粘贴内容或上传文件。</p>
+        <p id="urls-hint" class="hint">本地转换仅支持开启 CORS 的上游链接；也可粘贴节点或导入文件。在线订阅链接由自建服务端生成。</p>
 
         <label class="field-label" for="input-inline">粘贴节点链接 / Base64 / Clash YAML / sing-box JSON / Surge / QX 配置</label>
         <textarea id="input-inline" rows="6" placeholder="vless://... / hysteria2://... / trojan://... / vmess://... / ss://... / tuic://... 或完整 YAML / JSON / .conf" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
@@ -162,12 +150,13 @@
 
         <div class="action-row">
           <button id="btn-generate" class="btn btn-primary" type="button">生成当前客户端配置</button>
-          <button id="btn-save-hosted" class="btn btn-accent" type="button" hidden>保存并生成多客户端订阅链接</button>
+          <button id="btn-save-hosted" class="btn btn-accent" type="button" hidden>生成在线订阅链接</button>
         </div>
 
         <div id="save-inline-bar" class="save-bar" hidden>
-          <input id="save-profile-name" type="text" maxlength="80" placeholder="给这份托管配置起个名字，例如：主力多端订阅" autocomplete="off" />
-          <button id="btn-confirm-save" class="btn btn-primary" type="button">确认保存</button>
+          <input id="save-profile-name" type="text" maxlength="80" placeholder="订阅名称（可使用默认名称）" autocomplete="off" />
+          <button id="btn-confirm-save" class="btn btn-primary" type="button">确认生成</button>
+          <p class="hint">在线托管会将订阅源、节点和规则保存在本服务端，服务运营者可以访问。生成的链接含私密访问令牌，请勿分享。只想离线转换请使用「生成当前客户端配置」。公开托管共 10 份，每份最多 3 个上游源、500 个节点，满额时可使用本地转换。</p>
         </div>
 
         <p id="convert-status" class="status-line" role="status" aria-live="polite">准备就绪。</p>
@@ -190,8 +179,8 @@
         <div id="created-links-box" class="links-card" hidden>
           <div class="links-head">
             <div>
-              <h3>多客户端订阅链接（含节点 + 完整配置）</h3>
-              <p class="hint">每个链接均包含访问授权令牌，请仅个人使用。客户端导入后会自动同步节点与分流规则。</p>
+              <h3>在线订阅链接（含节点 + 完整配置）</h3>
+              <p class="hint">链接包含访问授权令牌，请仅个人使用。客户端导入后会自动同步节点与分流规则。</p>
             </div>
             <div class="action-row compact">
               <button id="btn-toggle-mask" class="btn btn-sm btn-ghost" type="button">显示/隐藏明文</button>
@@ -203,56 +192,10 @@
       </section>
     </div>
 
-    <!-- ==================== TAB 2: HOSTED LINKS MANAGER ==================== -->
-    <div id="view-links" hidden>
-      <section class="card">
-        <div class="card-head">
-          <span class="step-num">API</span>
-          <div>
-            <h2>自有服务端管理</h2>
-            <p class="hint" id="server-hint">使用自建 Python 服务端托管配置，一份源同时输出 Clash、sing-box、Surge、Shadowrocket、Loon、Quantumult X 订阅链接。</p>
-          </div>
-        </div>
-
-        <div id="auth-form" class="auth-row">
-          <input id="admin-token" type="password" placeholder="输入服务器 /etc/vanyu-subs/admin.token 中的管理员令牌" autocomplete="off" spellcheck="false" />
-          <button id="btn-login" class="btn btn-primary" type="button">连接管理端</button>
-          <button id="btn-logout" class="btn btn-ghost" type="button" hidden>断开并清除</button>
-        </div>
-        <p id="manager-status" class="status-line" role="status" aria-live="polite">未连接管理员会话。</p>
-      </section>
-
-      <div id="manager-body" hidden>
-        <section class="card">
-          <div class="card-head split">
-            <div>
-              <h2>已托管的多端订阅</h2>
-              <p class="hint">编辑更新保留原订阅地址；轮换会立即作废旧令牌并颁发全套新链接。</p>
-            </div>
-            <button id="btn-refresh-list" class="btn btn-sm btn-ghost" type="button">刷新列表</button>
-          </div>
-          <div id="profiles-list" class="profiles-list"></div>
-        </section>
-
-        <section id="manager-links-card" class="card links-card" hidden>
-          <div class="links-head">
-            <div>
-              <h3 id="manager-links-title">多客户端订阅链接</h3>
-              <p class="hint">链接即授权，请妥善保存。如遗忘旧链接，请点击对应配置的「轮换链接」。</p>
-            </div>
-            <div class="action-row compact">
-              <button id="btn-mgr-mask" class="btn btn-sm btn-ghost" type="button">显示/隐藏明文</button>
-              <button id="btn-mgr-close" class="btn btn-sm btn-ghost" type="button">关闭</button>
-            </div>
-          </div>
-          <div id="manager-links-list" class="links-list"></div>
-        </section>
-      </div>
-    </div>
   </main>
 
   <footer class="site-footer container">
-    <p>Vanyu Subscription Converter · 本地解析零中转 · 自建服务端 SSRF 防护 + 随机 256-bit 令牌 · 不保存明文访问日志。</p>
+    <p>Vanyu Subscription Converter · 本地转换无需上传 · 在线订阅由自建服务托管，请保管私密链接。</p>
   </footer>
 
   <script type="module" src="./src/main.js"></script>

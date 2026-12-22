@@ -50,6 +50,8 @@ from fetcher import FetchError, fetch_upstream, validate_upstream_url
 MAX_CONFIG = MAX_BYTES
 MAX_BODY = 3 * 1024 * 1024
 MAX_PROFILES = 50
+MAX_PUBLIC_PROFILES = 10
+MAX_PUBLIC_BODY = 512 * 1024
 TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 ID_PATTERN = r"[0-9a-f]{24}"
 CSP = (
@@ -77,7 +79,8 @@ CREATE TABLE IF NOT EXISTS profiles (
     cached_nodes_json TEXT NOT NULL DEFAULT '[]',
     userinfo TEXT NOT NULL DEFAULT '',
     cached_at TEXT NOT NULL DEFAULT '',
-    updated TEXT NOT NULL
+    updated TEXT NOT NULL,
+    public_created INTEGER NOT NULL DEFAULT 0
 );
 """
 
@@ -195,6 +198,8 @@ class Store:
                     (r["id"], r["name"], r["token_hash"], json.dumps(cfg, ensure_ascii=False), json.dumps(nodes, ensure_ascii=False), "", r["updated"], r["updated"]),
                 )
             con.execute("DROP TABLE profiles_v1_backup")
+        if "public_created" not in {row["name"] for row in con.execute("PRAGMA table_info(profiles)")}:
+            con.execute("ALTER TABLE profiles ADD COLUMN public_created INTEGER NOT NULL DEFAULT 0")
 
     def list(self):
         with contextlib.closing(self.connect()) as con:
@@ -231,14 +236,16 @@ class Store:
             ).fetchone()
             return dict(row) if row else None
 
-    def create(self, name, config_obj, nodes, userinfo=""):
+    def create(self, name, config_obj, nodes, userinfo="", public=False):
         with self.lock, contextlib.closing(self.connect()) as con:
-            if con.execute("SELECT count(*) FROM profiles").fetchone()[0] >= MAX_PROFILES:
+            if con.execute("SELECT count(*) FROM profiles WHERE public_created=0").fetchone()[0] >= MAX_PROFILES and not public:
+                raise OverflowError()
+            if public and con.execute("SELECT count(*) FROM profiles WHERE public_created=1").fetchone()[0] >= MAX_PUBLIC_PROFILES:
                 raise OverflowError()
             ident, token = secrets.token_hex(12), secrets.token_urlsafe(32)
             now = utc_now()
             con.execute(
-                "INSERT INTO profiles (id, name, token_hash, config_json, cached_nodes_json, userinfo, cached_at, updated) VALUES (?,?,?,?,?,?,?,?)",
+                "INSERT INTO profiles (id, name, token_hash, config_json, cached_nodes_json, userinfo, cached_at, updated, public_created) VALUES (?,?,?,?,?,?,?,?,?)",
                 (
                     ident,
                     name,
@@ -248,6 +255,7 @@ class Store:
                     userinfo or "",
                     now if nodes else "",
                     now,
+                    int(public),
                 ),
             )
             con.commit()
@@ -367,6 +375,8 @@ class BoundedServer(ThreadingMixIn, HTTPServer):
         self.slots = threading.BoundedSemaphore(4)
         self.refresh_lock = threading.Lock()
         self.refresh_attempts = {}
+        self.public_create_lock = threading.Lock()
+        self.public_create_times = []
         super().__init__(addr, handler)
 
     def process_request(self, request, address):
@@ -452,7 +462,7 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return True
 
-    def read_json_body(self):
+    def read_json_body(self, limit=MAX_BODY):
         if self.headers.get("Transfer-Encoding"):
             self.error(400)
             return None
@@ -464,7 +474,7 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             self.error(400)
             return None
-        if length < 1 or length > MAX_BODY:
+        if length < 1 or length > limit:
             self.error(413)
             return None
         try:
@@ -642,6 +652,12 @@ class Handler(BaseHTTPRequestHandler):
             if path in ("/", "/index.html"):
                 self.static(STATIC_ROOT / "index.html", "text/html; charset=utf-8")
                 return
+            if path == "/admin.html":
+                self.static(STATIC_ROOT / "admin.html", "text/html; charset=utf-8")
+                return
+            if path in ("/admin", "/admin/"):
+                self.send_bytes(302, b"", headers={"Location": self.server.base + "/admin.html"})
+                return
             if path in ("/convert", "/convert/"):
                 self.send_bytes(302, b"", headers={"Location": self.server.base + "/"})
                 return
@@ -668,6 +684,54 @@ class Handler(BaseHTTPRequestHandler):
                 ext_hint = sub_match.group(3) or sub_match.group(2)
                 self.serve_subscription(token, ext_hint=ext_hint, query_params=qs)
                 return
+
+        if path == "/api/public/profiles":
+            if method != "POST":
+                self.error(405)
+                return
+            if self.headers.get("Origin") != self.server.origin:
+                self.error(403)
+                return
+            # Global, not spoofable per-IP quota (the origin is behind a tunnel).
+            # Only one anonymous creation may fetch upstream subscriptions at a time.
+            if not self.server.public_create_lock.acquire(False):
+                self.error(429, "公开创建服务繁忙，请稍后重试")
+                return
+            try:
+                now = time.monotonic()
+                self.server.public_create_times = [t for t in self.server.public_create_times if now - t < 60]
+                if len(self.server.public_create_times) >= 2:
+                    self.error(429, "公开创建频率受限，请一分钟后重试")
+                    return
+                self.server.public_create_times.append(now)
+                with contextlib.closing(self.server.store.connect()) as con:
+                    if con.execute("SELECT count(*) FROM profiles WHERE public_created=1").fetchone()[0] >= MAX_PUBLIC_PROFILES:
+                        self.error(429, "公开托管配额已满，可继续使用本地转换")
+                        return
+                data = self.read_json_body(MAX_PUBLIC_BODY)
+                if data is None:
+                    return
+                if "yaml" in data or not isinstance(data.get("sources", []), list) or len(data.get("sources", [])) > 3:
+                    self.error(400, "公开托管每份最多支持三个上游订阅源")
+                    return
+                try:
+                    name, cfg, nodes, userinfo, issues, warnings = self.parse_profile_payload(data)
+                    if len(nodes) > 500:
+                        raise ValueError("公开托管每份最多支持 500 个节点")
+                    _, token = self.server.store.create(name, cfg, nodes, userinfo, public=True)
+                except MemoryError:
+                    self.error(413)
+                    return
+                except OverflowError:
+                    self.error(429, "公开托管配额已满")
+                    return
+                except (ValueError, FetchError, ConvertError) as exc:
+                    self.error(400, str(exc))
+                    return
+                self.reply(201, {"links": build_links(self.server.base, token), "stats": summarize_nodes(nodes), "warnings": warnings})
+            finally:
+                self.server.public_create_lock.release()
+            return
 
         if path.startswith("/api/"):
             if not self.authorized():
