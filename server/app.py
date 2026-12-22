@@ -1,6 +1,14 @@
 #!/usr/bin/env python3
-"""Private YAML hosting only. No remote fetching, no account data/logging."""
+"""Universal private subscription converter & multi-client hosting server.
+
+Python 3 standard library + SQLite only. Zero third-party dependencies.
+Serves the unified Web UI, authenticated management/conversion API, and
+per-client subscription endpoints (/s/<token>?target=...) containing both
+nodes and client configuration.
+"""
+
 import argparse
+import base64
 import contextlib
 import datetime
 import hashlib
@@ -11,31 +19,86 @@ import re
 import secrets
 import socket
 import sqlite3
+import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from socketserver import ThreadingMixIn
 from pathlib import Path
-from urllib.parse import urlsplit
+from socketserver import ThreadingMixIn
+from urllib.parse import parse_qs, quote, urlsplit
 
-MAX_CONFIG = 1024 * 1024
-MAX_BODY = 2 * MAX_CONFIG
-MAX_PROFILES = 20
+ROOT = Path(__file__).resolve().parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from converter import (
+    ConvertError,
+    DEFAULT_GROUP,
+    MAX_BYTES,
+    MAX_NODES,
+    MAX_SOURCES,
+    TARGETS,
+    detect_target_from_ua,
+    generate_target,
+    normalize_target,
+    parse_source,
+    process_nodes,
+    summarize_nodes,
+)
+from fetcher import FetchError, fetch_upstream, validate_upstream_url
+
+MAX_CONFIG = MAX_BYTES
+MAX_BODY = 3 * 1024 * 1024
+MAX_PROFILES = 50
 TOKEN_PATTERN = re.compile(r"^[A-Za-z0-9_-]{43}$")
 ID_PATTERN = r"[0-9a-f]{24}"
-CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'; object-src 'none'"
-ROOT = Path(__file__).resolve().parent
+CSP = (
+    "default-src 'none'; "
+    "script-src 'self'; "
+    "style-src 'self'; "
+    "img-src 'self' data:; "
+    "connect-src 'self' https:; "
+    "form-action 'none'; "
+    "frame-ancestors 'none'; "
+    "base-uri 'none'; "
+    "object-src 'none'"
+)
+
 STATIC_ROOT = ROOT / "dist"
-SCHEMA = """CREATE TABLE IF NOT EXISTS profiles (
-  id TEXT PRIMARY KEY, name TEXT NOT NULL,
-  token_hash TEXT NOT NULL UNIQUE, yaml BLOB NOT NULL,
-  updated TEXT NOT NULL
-);"""
+if not (STATIC_ROOT / "index.html").exists() and (ROOT.parent / "dist" / "index.html").exists():
+    STATIC_ROOT = ROOT.parent / "dist"
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS profiles (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    config_json TEXT NOT NULL,
+    cached_nodes_json TEXT NOT NULL DEFAULT '[]',
+    userinfo TEXT NOT NULL DEFAULT '',
+    cached_at TEXT NOT NULL DEFAULT '',
+    updated TEXT NOT NULL
+);
+"""
+
 
 def hash_token(token):
     return hashlib.sha256(token.encode("ascii")).hexdigest()
 
+
 def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_utc_epoch(iso_str):
+    if not iso_str:
+        return 0.0
+    try:
+        dt = datetime.datetime.strptime(iso_str, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=datetime.timezone.utc)
+        return dt.timestamp()
+    except ValueError:
+        return 0.0
+
 
 def normalize_base(url):
     p = urlsplit(url)
@@ -45,12 +108,63 @@ def normalize_base(url):
         raise ValueError("Invalid reverse proxy prefix.")
     return url.rstrip("/"), p.scheme + "://" + p.netloc
 
+
+def build_links(base, token):
+    root = f"{base}/s/{token}"
+    return {
+        "auto": root,
+        "clash": f"{root}?target=clash",
+        "singbox": f"{root}?target=singbox",
+        "surge": f"{root}?target=surge",
+        "shadowrocket": f"{root}?target=shadowrocket",
+        "loon": f"{root}?target=loon",
+        "qx": f"{root}?target=qx",
+        "base64": f"{root}?target=base64",
+        "uri": f"{root}?target=uri",
+    }
+
+
+def sanitize_profile_name(raw):
+    name = str(raw or "").strip()
+    if not name or len(name) > 80 or any(ord(c) < 32 or ord(c) == 127 for c in name):
+        raise ValueError("配置名称无效（1-80 字符）")
+    return name
+
+
+def sanitize_options(raw_opts):
+    opts = raw_opts if isinstance(raw_opts, dict) else {}
+    rule_mode = str(opts.get("ruleMode") or "smart").lower()
+    if rule_mode not in ("smart", "direct_cn", "global", "custom", "template"):
+        rule_mode = "smart"
+    try:
+        refresh_interval = int(opts.get("refreshInterval") or 1800)
+    except (TypeError, ValueError):
+        refresh_interval = 1800
+    refresh_interval = max(300, min(86400 * 7, refresh_interval))
+
+    return {
+        "groupName": str(opts.get("groupName") or DEFAULT_GROUP).strip()[:64] or DEFAULT_GROUP,
+        "ruleMode": rule_mode,
+        "customRules": str(opts.get("customRules") or "")[:65536],
+        "customTemplate": str(opts.get("customTemplate") or "")[:262144],
+        "blockAds": bool(opts.get("blockAds", False)),
+        "enableDns": bool(opts.get("enableDns", True)),
+        "include": str(opts.get("include") or "")[:500],
+        "exclude": str(opts.get("exclude") or "")[:500],
+        "dedupe": bool(opts.get("dedupe", True)),
+        "addEmoji": bool(opts.get("addEmoji", False)),
+        "forceUdp": opts.get("forceUdp") if isinstance(opts.get("forceUdp"), bool) else None,
+        "skipCertVerify": opts.get("skipCertVerify") if isinstance(opts.get("skipCertVerify"), bool) else None,
+        "refreshInterval": refresh_interval,
+    }
+
+
 class Store:
     def __init__(self, path):
         self.path = str(path)
         self.lock = threading.Lock()
         with contextlib.closing(self.connect()) as con:
-            con.execute(SCHEMA)
+            self._init_or_migrate(con)
             con.commit()
         os.chmod(self.path, 0o600)
 
@@ -60,42 +174,170 @@ class Store:
         conn.execute("PRAGMA secure_delete=ON")
         return conn
 
+    def _init_or_migrate(self, con):
+        con.execute(SCHEMA)
+        cols = {row["name"] for row in con.execute("PRAGMA table_info(profiles)")}
+        if "config_json" not in cols and "yaml" in cols:
+            # In-place transparent migration from v1 schema
+            old_rows = list(con.execute("SELECT id, name, token_hash, yaml, updated FROM profiles"))
+            con.execute("ALTER TABLE profiles RENAME TO profiles_v1_backup")
+            con.execute(SCHEMA)
+            for r in old_rows:
+                yaml_text = r["yaml"].decode("utf-8", errors="replace") if isinstance(r["yaml"], (bytes, bytearray)) else str(r["yaml"])
+                nodes = []
+                try:
+                    nodes = parse_source(yaml_text)["nodes"]
+                except Exception:
+                    pass
+                cfg = {"sources": [], "inlineContent": "", "options": sanitize_options({}), "legacyYaml": yaml_text}
+                con.execute(
+                    "INSERT INTO profiles (id, name, token_hash, config_json, cached_nodes_json, userinfo, cached_at, updated) VALUES (?,?,?,?,?,?,?,?)",
+                    (r["id"], r["name"], r["token_hash"], json.dumps(cfg, ensure_ascii=False), json.dumps(nodes, ensure_ascii=False), "", r["updated"], r["updated"]),
+                )
+            con.execute("DROP TABLE profiles_v1_backup")
+
     def list(self):
         with contextlib.closing(self.connect()) as con:
-            return [dict(row) for row in con.execute("SELECT id,name,updated FROM profiles ORDER BY updated DESC")]
+            rows = con.execute("SELECT id, name, config_json, cached_nodes_json, cached_at, updated FROM profiles ORDER BY updated DESC").fetchall()
+            result = []
+            for row in rows:
+                cfg = json.loads(row["config_json"])
+                nodes = json.loads(row["cached_nodes_json"])
+                opts = cfg.get("options") or {}
+                sources = cfg.get("sources") or []
+                result.append({
+                    "id": row["id"],
+                    "name": row["name"],
+                    "updated": row["updated"],
+                    "cachedAt": row["cached_at"],
+                    "sourceCount": len(sources),
+                    "hasUpstream": bool(sources),
+                    "nodeCount": len(nodes),
+                    "ruleMode": opts.get("ruleMode", "smart"),
+                    "legacy": bool(cfg.get("legacyYaml")) and not sources and not cfg.get("inlineContent"),
+                })
+            return result
 
-    def create(self, name, config):
+    def get_by_id(self, ident):
+        with contextlib.closing(self.connect()) as con:
+            row = con.execute("SELECT id, name, config_json, cached_nodes_json, userinfo, cached_at, updated FROM profiles WHERE id=?", (ident,)).fetchone()
+            return dict(row) if row else None
+
+    def get_by_token(self, token):
+        with contextlib.closing(self.connect()) as con:
+            row = con.execute(
+                "SELECT id, name, config_json, cached_nodes_json, userinfo, cached_at, updated FROM profiles WHERE token_hash=?",
+                (hash_token(token),),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def create(self, name, config_obj, nodes, userinfo=""):
         with self.lock, contextlib.closing(self.connect()) as con:
             if con.execute("SELECT count(*) FROM profiles").fetchone()[0] >= MAX_PROFILES:
                 raise OverflowError()
             ident, token = secrets.token_hex(12), secrets.token_urlsafe(32)
-            con.execute("INSERT INTO profiles VALUES (?,?,?,?,?)", (ident,name,hash_token(token),config,utc_now()))
+            now = utc_now()
+            con.execute(
+                "INSERT INTO profiles (id, name, token_hash, config_json, cached_nodes_json, userinfo, cached_at, updated) VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    ident,
+                    name,
+                    hash_token(token),
+                    json.dumps(config_obj, ensure_ascii=False),
+                    json.dumps(nodes, ensure_ascii=False),
+                    userinfo or "",
+                    now if nodes else "",
+                    now,
+                ),
+            )
             con.commit()
-            return ident,token
+            return ident, token
 
-    def read(self, token):
-        with contextlib.closing(self.connect()) as con:
-            row=con.execute("SELECT yaml FROM profiles WHERE token_hash=?", (hash_token(token),)).fetchone()
-            return row["yaml"] if row else None
-
-    def replace(self, ident, name, config):
+    def replace(self, ident, name, config_obj, nodes, userinfo=""):
         with self.lock, contextlib.closing(self.connect()) as con:
-            c=con.execute("UPDATE profiles SET name=?,yaml=?,updated=? WHERE id=?", (name,config,utc_now(),ident))
+            now = utc_now()
+            cur = con.execute(
+                "UPDATE profiles SET name=?, config_json=?, cached_nodes_json=?, userinfo=?, cached_at=?, updated=? WHERE id=?",
+                (
+                    name,
+                    json.dumps(config_obj, ensure_ascii=False),
+                    json.dumps(nodes, ensure_ascii=False),
+                    userinfo or "",
+                    now if nodes else "",
+                    now,
+                    ident,
+                ),
+            )
             con.commit()
-            return bool(c.rowcount)
+            return bool(cur.rowcount)
+
+    def update_cache(self, ident, nodes, userinfo=""):
+        with self.lock, contextlib.closing(self.connect()) as con:
+            now = utc_now()
+            con.execute(
+                "UPDATE profiles SET cached_nodes_json=?, userinfo=?, cached_at=? WHERE id=?",
+                (json.dumps(nodes, ensure_ascii=False), userinfo or "", now, ident),
+            )
+            con.commit()
 
     def rotate(self, ident):
         with self.lock, contextlib.closing(self.connect()) as con:
-            token=secrets.token_urlsafe(32)
-            c=con.execute("UPDATE profiles SET token_hash=?,updated=? WHERE id=?", (hash_token(token),utc_now(),ident))
+            token = secrets.token_urlsafe(32)
+            cur = con.execute("UPDATE profiles SET token_hash=?, updated=? WHERE id=?", (hash_token(token), utc_now(), ident))
             con.commit()
-            return token if c.rowcount else None
+            return token if cur.rowcount else None
 
     def delete(self, ident):
         with self.lock, contextlib.closing(self.connect()) as con:
-            c=con.execute("DELETE FROM profiles WHERE id=?", (ident,))
+            cur = con.execute("DELETE FROM profiles WHERE id=?", (ident,))
             con.commit()
-            return bool(c.rowcount)
+            return bool(cur.rowcount)
+
+
+def collect_nodes(sources, inline_content, options, fetcher=fetch_upstream):
+    """Fetch upstream URLs (safely) + parse inline content -> normalized, filtered IR nodes."""
+    raw_texts = []
+    warnings = []
+    userinfo = ""
+
+    for idx, url in enumerate(sources or []):
+        try:
+            body, uinfo = fetcher(url)
+            raw_texts.append(body)
+            if uinfo and not userinfo:
+                userinfo = uinfo
+        except FetchError as exc:
+            warnings.append(f"上游订阅 {idx + 1} 拉取失败：{exc}")
+
+    if inline_content and inline_content.strip():
+        raw_texts.append(inline_content)
+
+    all_nodes = []
+    issues = []
+    for idx, text in enumerate(raw_texts):
+        try:
+            parsed = parse_source(text)
+            all_nodes.extend(parsed["nodes"])
+            for msg in parsed["issues"][:20]:
+                issues.append(f"来源 {idx + 1}：{msg}" if len(raw_texts) > 1 else msg)
+        except ConvertError as exc:
+            warnings.append(f"来源 {idx + 1} 解析失败：{exc}")
+
+    if len(all_nodes) > MAX_NODES:
+        all_nodes = all_nodes[:MAX_NODES]
+        warnings.append(f"节点总数超过 {MAX_NODES}，已截断")
+
+    processed = process_nodes(
+        all_nodes,
+        include=options.get("include", ""),
+        exclude=options.get("exclude", ""),
+        dedupe=options.get("dedupe", True),
+        add_emoji=options.get("addEmoji", False),
+        force_udp=options.get("forceUdp"),
+        skip_cert_verify=options.get("skipCertVerify"),
+    )
+    return processed["nodes"], userinfo, issues, warnings, processed["duplicates"], processed["filteredOut"]
+
 
 class BoundedServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
@@ -103,41 +345,44 @@ class BoundedServer(ThreadingMixIn, HTTPServer):
     allow_reuse_address = True
     slots = None
 
-    def __init__(self, addr, handler, store, admin, base):
+    def __init__(self, addr, handler, store, admin, base, fetcher=None):
         if addr[0] != "127.0.0.1":
             raise ValueError("Loopback bind required.")
-        self.store, self.admin = store, admin.encode("ascii")
-        self.base,self.origin = normalize_base(base)
-        self.slots=threading.BoundedSemaphore(8)
-        super().__init__(addr,handler)
+        self.store = store
+        self.admin = admin.encode("ascii")
+        self.base, self.origin = normalize_base(base)
+        self.fetcher = fetcher or fetch_upstream
+        self.slots = threading.BoundedSemaphore(12)
+        super().__init__(addr, handler)
 
     def process_request(self, request, address):
         if not self.slots.acquire(False):
             self.shutdown_request(request)
             return
         try:
-            super().process_request(request,address)
+            super().process_request(request, address)
         except Exception:
             self.slots.release()
             raise
 
-    def process_request_thread(self, request,address):
+    def process_request_thread(self, request, address):
         try:
-            super().process_request_thread(request,address)
+            super().process_request_thread(request, address)
         finally:
             self.slots.release()
 
     def get_request(self):
-        request,addr=super().get_request()
-        request.settimeout(12)
-        return request,addr
+        request, addr = super().get_request()
+        request.settimeout(20)
+        return request, addr
 
     def handle_error(self, request, client_address):
-        # Deliberately avoid logging request URL, headers, credentials or body.
+        # Never log request URLs, headers, credentials, or bodies.
         return
 
+
 class Handler(BaseHTTPRequestHandler):
-    server_version = "VanyuSubscriptionHost"
+    server_version = "VanyuSubscriptionConverter"
     sys_version = ""
     protocol_version = "HTTP/1.0"
 
@@ -146,154 +391,445 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_bytes(self, status, body, typ="application/json; charset=utf-8", headers=None):
         self.send_response(status)
-        self.send_header("Content-Type",typ)
-        self.send_header("Content-Length",str(len(body)))
-        self.send_header("Cache-Control","private, no-store, max-age=0")
-        self.send_header("Pragma","no-cache")
-        self.send_header("X-Content-Type-Options","nosniff")
-        self.send_header("Referrer-Policy","no-referrer")
-        self.send_header("Content-Security-Policy", CSP.replace("connect-src 'self';", "connect-src 'self' https:;") if urlsplit(self.path).path.startswith("/convert/") else CSP)
-        self.send_header("X-Frame-Options","DENY")
-        self.send_header("X-Robots-Tag","noindex, nofollow, noarchive")
-        self.send_header("Permissions-Policy","camera=(), microphone=(), geolocation=()")
-        self.send_header("Connection","close")
+        self.send_header("Content-Type", typ)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "private, no-store, max-age=0")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("X-Robots-Tag", "noindex, nofollow, noarchive")
+        self.send_header("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        self.send_header("Connection", "close")
         if headers:
-            for k,v in headers.items(): self.send_header(k,v)
+            for k, v in headers.items():
+                self.send_header(k, v)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
 
     def reply(self, status, value):
-        self.send_bytes(status,json.dumps(value,ensure_ascii=False).encode("utf-8"))
+        self.send_bytes(status, json.dumps(value, ensure_ascii=False).encode("utf-8"))
 
-    def error(self, status):
-        self.reply(status,{"error":{400:"Invalid request",401:"Unauthorized",403:"Forbidden",404:"Not found",405:"Method not allowed",413:"Too large",415:"Unsupported content type",429:"Profile quota reached",500:"Server error"}.get(status,"Request failed")})
+    def error(self, status, detail=None):
+        defaults = {
+            400: "Invalid request",
+            401: "Unauthorized",
+            403: "Forbidden",
+            404: "Not found",
+            405: "Method not allowed",
+            413: "Too large",
+            415: "Unsupported content type",
+            429: "Profile quota reached",
+            500: "Server error",
+            502: "Upstream fetch failed",
+        }
+        self.reply(status, {"error": detail or defaults.get(status, "Request failed")})
 
     def authorized(self):
-        origin=self.headers.get("Origin")
-        if origin is not None and origin!=self.server.origin:
-            self.error(403);return False
-        token = self.headers.get("Authorization","").encode("utf-8")
-        if not hmac.compare_digest(token,b"Bearer "+self.server.admin):
-            self.error(401);return False
+        origin = self.headers.get("Origin")
+        if origin is not None and origin != self.server.origin:
+            self.error(403)
+            return False
+        token = self.headers.get("Authorization", "").encode("utf-8")
+        if not hmac.compare_digest(token, b"Bearer " + self.server.admin):
+            self.error(401)
+            return False
         return True
 
-    def read_profile(self):
+    def read_json_body(self):
         if self.headers.get("Transfer-Encoding"):
-            self.error(400);return None
-        if self.headers.get("Content-Type","").split(";")[0].strip().lower() != "application/json":
-            self.error(415);return None
-        try: n=int(self.headers.get("Content-Length",""))
-        except ValueError: self.error(400);return None
-        if n<1 or n>MAX_BODY: self.error(413);return None
+            self.error(400)
+            return None
+        if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
+            self.error(415)
+            return None
         try:
-            data=json.loads(self.rfile.read(n).decode("utf-8"))
-            if not isinstance(data,dict) or set(data)!={"name","yaml"}:
-                raise ValueError()
-            name=data["name"].strip();text=data["yaml"]
-            if not name or len(name)>80 or any(ord(c)<32 or ord(c)==127 for c in name):
-                raise ValueError()
-            if not isinstance(text,str) or not text.strip() or "\x00" in text:
-                raise ValueError()
-            content=text.encode("utf-8")
-            if len(content)>MAX_CONFIG:
-                self.error(413);return None
-            return name,content
-        except (ValueError,AttributeError,UnicodeError,TypeError,KeyError,RecursionError,socket.timeout):
-            self.error(400);return None
+            length = int(self.headers.get("Content-Length", ""))
+        except ValueError:
+            self.error(400)
+            return None
+        if length < 1 or length > MAX_BODY:
+            self.error(413)
+            return None
+        try:
+            data = json.loads(self.rfile.read(length).decode("utf-8"))
+        except (ValueError, UnicodeError, socket.timeout):
+            self.error(400)
+            return None
+        if not isinstance(data, dict):
+            self.error(400)
+            return None
+        return data
+
+    def parse_profile_payload(self, data):
+        name = sanitize_profile_name(data.get("name"))
+
+        # Legacy payload: {"name": "...", "yaml": "..."}
+        if "yaml" in data and "sources" not in data and "inlineContent" not in data:
+            yaml_text = data.get("yaml")
+            if not isinstance(yaml_text, str) or not yaml_text.strip() or "\x00" in yaml_text:
+                raise ValueError("YAML 内容为空或无效")
+            if len(yaml_text.encode("utf-8")) > MAX_CONFIG:
+                raise MemoryError()
+            options = sanitize_options(data.get("options"))
+            nodes = []
+            try:
+                parsed = parse_source(yaml_text)
+                nodes = process_nodes(parsed["nodes"])["nodes"]
+            except Exception:
+                pass
+            cfg = {"sources": [], "inlineContent": "", "options": options, "legacyYaml": yaml_text}
+            return name, cfg, nodes, "", [], []
+
+        raw_sources = data.get("sources") or []
+        if not isinstance(raw_sources, list) or len(raw_sources) > MAX_SOURCES:
+            raise ValueError(f"订阅链接数量不能超过 {MAX_SOURCES} 个")
+        sources = []
+        seen = set()
+        for item in raw_sources:
+            u = str(item or "").strip()
+            if not u:
+                continue
+            validate_upstream_url(u)
+            if u not in seen:
+                seen.add(u)
+                sources.append(u)
+
+        inline_content = str(data.get("inlineContent") or "")
+        if "\x00" in inline_content:
+            raise ValueError("内联内容含非法空字节")
+        if len(inline_content.encode("utf-8")) > MAX_CONFIG:
+            raise MemoryError()
+
+        if not sources and not inline_content.strip():
+            raise ValueError("请至少提供一个上游订阅链接或内联节点内容")
+
+        options = sanitize_options(data.get("options"))
+        nodes, userinfo, issues, warnings, _dups, _filt = collect_nodes(
+            sources, inline_content, options, fetcher=self.server.fetcher
+        )
+        if not nodes:
+            detail = warnings[0] if warnings else (issues[0] if issues else "未能解析出任何有效节点")
+            raise ValueError(detail)
+
+        cfg = {"sources": sources, "inlineContent": inline_content, "options": options, "legacyYaml": None}
+        return name, cfg, nodes, userinfo, issues, warnings
 
     def static(self, path, typ):
         try:
-            data=path.read_bytes()
+            data = path.read_bytes()
         except OSError:
-            self.error(404);return
-        self.send_bytes(200,data,typ)
+            self.error(404)
+            return
+        self.send_bytes(200, data, typ)
+
+    def serve_subscription(self, token, ext_hint=None, query_params=None):
+        row = self.server.store.get_by_token(token)
+        if not row:
+            self.error(404)
+            return
+
+        cfg = json.loads(row["config_json"])
+        options = sanitize_options(cfg.get("options"))
+        sources = cfg.get("sources") or []
+        inline_content = cfg.get("inlineContent") or ""
+        legacy_yaml = cfg.get("legacyYaml")
+
+        q = query_params or {}
+        raw_target = (q.get("target") or [""])[0]
+        force_refresh = (q.get("refresh") or [""])[0] in ("1", "true")
+
+        if raw_target:
+            target_id = normalize_target(raw_target)
+            if not target_id:
+                self.error(400, f"不支持的目标客户端：{raw_target}")
+                return
+        elif ext_hint:
+            target_id = normalize_target(ext_hint) or detect_target_from_ua(self.headers.get("User-Agent", ""))
+        else:
+            target_id = detect_target_from_ua(self.headers.get("User-Agent", ""))
+
+        nodes = json.loads(row["cached_nodes_json"] or "[]")
+        userinfo = row["userinfo"] or ""
+
+        # Refresh upstream sources when stale or forced
+        if sources:
+            age = time.time() - parse_utc_epoch(row["cached_at"])
+            if force_refresh or not nodes or age >= options["refreshInterval"]:
+                fresh_nodes, fresh_uinfo, _issues, _warns, _d, _f = collect_nodes(
+                    sources, inline_content, options, fetcher=self.server.fetcher
+                )
+                if fresh_nodes:
+                    nodes = fresh_nodes
+                    userinfo = fresh_uinfo or userinfo
+                    self.server.store.update_cache(row["id"], nodes, userinfo)
+
+        # Serve legacy raw YAML verbatim when requested as clash and no parsed nodes exist (e.g. proxy-provider YAML)
+        if legacy_yaml and target_id == "clash" and not sources and not inline_content:
+            content = legacy_yaml
+        else:
+            if not nodes:
+                self.error(502, "当前配置无可用节点")
+                return
+            render_opts = dict(options)
+            render_opts["selfUrl"] = f"{self.server.base}/s/{token}?target={target_id}"
+            try:
+                rendered = generate_target(target_id, nodes, render_opts)
+            except ConvertError as exc:
+                self.error(400, str(exc))
+                return
+            content = rendered["content"]
+
+        tinfo = TARGETS[target_id]
+        safe_fn = quote(f"{row['name']}.{tinfo['ext']}", safe="")
+        hours = max(1, round(options["refreshInterval"] / 3600))
+        extra_headers = {
+            "Content-Disposition": f"attachment; filename=\"profile.{tinfo['ext']}\"; filename*=UTF-8''{safe_fn}",
+            "profile-update-interval": str(hours),
+            "profile-title": "base64:" + base64.b64encode(row["name"].encode("utf-8")).decode("ascii"),
+        }
+        if userinfo:
+            extra_headers["subscription-userinfo"] = userinfo
+        self.send_bytes(200, content.encode("utf-8"), tinfo["mime"], headers=extra_headers)
 
     def dispatch(self):
-        path=urlsplit(self.path).path
-        method=self.command
-        if method in ("GET","HEAD"):
-            if path=="/healthz":
-                self.reply(200,{"ok":True});return
-            if path in ("/","/index.html"):
-                self.static(ROOT/"dashboard.html","text/html; charset=utf-8");return
-            if path=="/dashboard.js":
-                self.static(ROOT/"dashboard.js","text/javascript; charset=utf-8");return
-            if path=="/dashboard.css":
-                self.static(ROOT/"dashboard.css","text/css; charset=utf-8");return
-            if path in ("/convert","/convert/"):
-                if path=="/convert":
-                    self.send_bytes(302,b"",headers={"Location":self.server.base+"/convert/"});return
-                self.static(STATIC_ROOT/"index.html","text/html; charset=utf-8");return
-            match=re.fullmatch(r"/convert/assets/([A-Za-z0-9_.-]+\.(js|css))",path)
-            if match:
-                self.static(STATIC_ROOT/"assets"/match.group(1), "text/javascript; charset=utf-8" if match.group(2)=="js" else "text/css; charset=utf-8");return
-            match=re.fullmatch(r"/s/([A-Za-z0-9_-]{43})\.yaml",path)
-            if match:
-                config=self.server.store.read(match.group(1))
-                if config is None: self.error(404)
-                else: self.send_bytes(200,config,"application/yaml; charset=utf-8")
+        parsed = urlsplit(self.path)
+        path = parsed.path
+        qs = parse_qs(parsed.query, keep_blank_values=False)
+        method = self.command
+
+        if method in ("GET", "HEAD"):
+            if path in ("/healthz", "/api/healthz"):
+                self.reply(200, {"ok": True})
                 return
+            if path == "/api/info":
+                self.reply(200, {"hosted": True, "targets": list(TARGETS.keys()), "maxProfiles": MAX_PROFILES})
+                return
+            if path in ("/", "/index.html"):
+                self.static(STATIC_ROOT / "index.html", "text/html; charset=utf-8")
+                return
+            if path in ("/convert", "/convert/"):
+                self.send_bytes(302, b"", headers={"Location": self.server.base + "/"})
+                return
+            asset_match = re.fullmatch(r"/(?:convert/)?assets/([A-Za-z0-9_.-]+\.(js|css|svg|png|woff2))", path)
+            if asset_match:
+                ext = asset_match.group(2)
+                mime_map = {
+                    "js": "text/javascript; charset=utf-8",
+                    "css": "text/css; charset=utf-8",
+                    "svg": "image/svg+xml",
+                    "png": "image/png",
+                    "woff2": "font/woff2",
+                }
+                self.static(STATIC_ROOT / "assets" / asset_match.group(1), mime_map[ext])
+                return
+
+            # Multi-client subscription routes:
+            # /s/<token>
+            # /s/<token>.yaml | .json | .conf | .txt
+            # /s/<token>/<target>.<ext>
+            sub_match = re.fullmatch(r"/s/([A-Za-z0-9_-]{43})(?:\.(yaml|json|conf|txt)|/([a-z0-9_-]+)(?:\.[a-z0-9]+)?)?", path)
+            if sub_match:
+                token = sub_match.group(1)
+                ext_hint = sub_match.group(3) or sub_match.group(2)
+                self.serve_subscription(token, ext_hint=ext_hint, query_params=qs)
+                return
+
         if path.startswith("/api/"):
-            if not self.authorized(): return
-            if path=="/api/profiles":
-                if method=="GET":
-                    self.reply(200,{"profiles":self.server.store.list()});return
-                if method=="POST":
-                    pair=self.read_profile()
-                    if pair is None:return
-                    try: ident,token=self.server.store.create(*pair)
-                    except OverflowError: self.error(429);return
-                    self.reply(201,{"id":ident,"url":self.server.base+"/s/"+token+".yaml"});return
-                self.error(405);return
-            match=re.fullmatch(r"/api/profiles/("+ID_PATTERN+r")(/rotate)?",path)
+            if not self.authorized():
+                return
+
+            if path == "/api/convert":
+                if method != "POST":
+                    self.error(405)
+                    return
+                data = self.read_json_body()
+                if data is None:
+                    return
+                try:
+                    raw_sources = data.get("sources") or []
+                    if not isinstance(raw_sources, list) or len(raw_sources) > MAX_SOURCES:
+                        raise ValueError(f"订阅链接最多 {MAX_SOURCES} 个")
+                    sources = []
+                    for item in raw_sources:
+                        u = str(item or "").strip()
+                        if u:
+                            validate_upstream_url(u)
+                            sources.append(u)
+                    inline_content = str(data.get("inlineContent") or "")
+                    options = sanitize_options(data.get("options"))
+                    target_id = normalize_target(data.get("target") or "clash")
+                    if not target_id:
+                        raise ValueError("不支持的目标客户端")
+                    nodes, userinfo, issues, fetch_warns, dups, filt = collect_nodes(
+                        sources, inline_content, options, fetcher=self.server.fetcher
+                    )
+                    if not nodes:
+                        raise ValueError(fetch_warns[0] if fetch_warns else (issues[0] if issues else "未能解析出任何有效节点"))
+                    rendered = generate_target(target_id, nodes, options)
+                    stats = summarize_nodes(nodes)
+                    stats.update({"exported": rendered["nodeCount"], "duplicates": dups, "filteredOut": filt})
+                    self.reply(200, {
+                        "target": TARGETS[target_id],
+                        "content": rendered["content"],
+                        "stats": stats,
+                        "issues": issues,
+                        "warnings": fetch_warns + rendered["warnings"],
+                        "userinfo": userinfo,
+                    })
+                except (ValueError, FetchError, ConvertError) as exc:
+                    self.error(400, str(exc))
+                return
+
+            if path == "/api/profiles":
+                if method == "GET":
+                    self.reply(200, {"profiles": self.server.store.list(), "publicBase": self.server.base})
+                    return
+                if method == "POST":
+                    data = self.read_json_body()
+                    if data is None:
+                        return
+                    try:
+                        name, cfg, nodes, userinfo, issues, warnings = self.parse_profile_payload(data)
+                    except MemoryError:
+                        self.error(413)
+                        return
+                    except (ValueError, FetchError, ConvertError) as exc:
+                        self.error(400, str(exc))
+                        return
+                    try:
+                        ident, token = self.server.store.create(name, cfg, nodes, userinfo)
+                    except OverflowError:
+                        self.error(429)
+                        return
+                    links = build_links(self.server.base, token)
+                    self.reply(201, {
+                        "id": ident,
+                        "url": links["auto"],
+                        "links": links,
+                        "stats": summarize_nodes(nodes),
+                        "issues": issues,
+                        "warnings": warnings,
+                    })
+                    return
+                self.error(405)
+                return
+
+            match = re.fullmatch(r"/api/profiles/(" + ID_PATTERN + r")(/(rotate|refresh))?", path)
             if match:
-                ident=match.group(1)
-                if match.group(2) and method=="POST":
-                    token=self.server.store.rotate(ident)
-                    if token is None:self.error(404)
-                    else:self.reply(200,{"url":self.server.base+"/s/"+token+".yaml"})
+                ident = match.group(1)
+                action = match.group(3)
+                if action == "rotate" and method == "POST":
+                    token = self.server.store.rotate(ident)
+                    if token is None:
+                        self.error(404)
+                    else:
+                        links = build_links(self.server.base, token)
+                        self.reply(200, {"url": links["auto"], "links": links})
                     return
-                if not match.group(2) and method=="PUT":
-                    pair=self.read_profile()
-                    if pair is None:return
-                    if self.server.store.replace(ident,*pair):self.reply(200,{"ok":True})
-                    else:self.error(404)
+                if action == "refresh" and method == "POST":
+                    row = self.server.store.get_by_id(ident)
+                    if not row:
+                        self.error(404)
+                        return
+                    cfg = json.loads(row["config_json"])
+                    options = sanitize_options(cfg.get("options"))
+                    nodes, userinfo, issues, warnings, _d, _f = collect_nodes(
+                        cfg.get("sources") or [], cfg.get("inlineContent") or "", options, fetcher=self.server.fetcher
+                    )
+                    if not nodes:
+                        self.error(502, warnings[0] if warnings else "刷新失败，未获取到节点")
+                        return
+                    self.server.store.update_cache(ident, nodes, userinfo)
+                    self.reply(200, {"ok": True, "stats": summarize_nodes(nodes), "issues": issues, "warnings": warnings})
                     return
-                if not match.group(2) and method=="DELETE":
-                    if self.server.store.delete(ident):self.reply(200,{"ok":True})
-                    else:self.error(404)
+                if not action and method == "GET":
+                    row = self.server.store.get_by_id(ident)
+                    if not row:
+                        self.error(404)
+                        return
+                    cfg = json.loads(row["config_json"])
+                    nodes = json.loads(row["cached_nodes_json"] or "[]")
+                    self.reply(200, {
+                        "id": row["id"],
+                        "name": row["name"],
+                        "sources": cfg.get("sources") or [],
+                        "inlineContent": cfg.get("inlineContent") or "",
+                        "options": cfg.get("options") or {},
+                        "legacyYaml": cfg.get("legacyYaml"),
+                        "stats": summarize_nodes(nodes),
+                        "updated": row["updated"],
+                        "cachedAt": row["cached_at"],
+                        "userinfo": row["userinfo"],
+                    })
                     return
-                self.error(405);return
-            self.error(404);return
+                if not action and method == "PUT":
+                    data = self.read_json_body()
+                    if data is None:
+                        return
+                    try:
+                        name, cfg, nodes, userinfo, issues, warnings = self.parse_profile_payload(data)
+                    except MemoryError:
+                        self.error(413)
+                        return
+                    except (ValueError, FetchError, ConvertError) as exc:
+                        self.error(400, str(exc))
+                        return
+                    if self.server.store.replace(ident, name, cfg, nodes, userinfo):
+                        self.reply(200, {"ok": True, "stats": summarize_nodes(nodes), "issues": issues, "warnings": warnings})
+                    else:
+                        self.error(404)
+                    return
+                if not action and method == "DELETE":
+                    if self.server.store.delete(ident):
+                        self.reply(200, {"ok": True})
+                    else:
+                        self.error(404)
+                    return
+                self.error(405)
+                return
+
+            self.error(404)
+            return
+
         self.error(404)
 
     def safe_dispatch(self):
-        try:self.dispatch()
-        except (BrokenPipeError,ConnectionError,socket.timeout):return
+        try:
+            self.dispatch()
+        except (BrokenPipeError, ConnectionError, socket.timeout):
+            return
         except Exception:
-            try:self.error(500)
-            except Exception:return
+            try:
+                self.error(500)
+            except Exception:
+                return
 
-    do_GET=do_HEAD=do_POST=do_PUT=do_DELETE=safe_dispatch
+    do_GET = do_HEAD = do_POST = do_PUT = do_DELETE = safe_dispatch
+
 
 def main():
     os.umask(0o077)
-    parser=argparse.ArgumentParser()
-    parser.add_argument("--port",type=int,default=27891)
-    parser.add_argument("--state-dir",required=True)
-    parser.add_argument("--token-file",required=True)
-    parser.add_argument("--public-base",required=True)
-    args=parser.parse_args()
-    admin=Path(args.token_file).read_text(encoding="utf-8").strip()
+    parser = argparse.ArgumentParser(description="Vanyu universal subscription converter server")
+    parser.add_argument("--port", type=int, default=27891)
+    parser.add_argument("--state-dir", required=True)
+    parser.add_argument("--token-file", required=True)
+    parser.add_argument("--public-base", required=True)
+    args = parser.parse_args()
+
+    admin = Path(args.token_file).read_text(encoding="utf-8").strip()
     if not TOKEN_PATTERN.fullmatch(admin):
         raise ValueError("Administrator token must be a random 32-byte URL-safe token.")
-    state=Path(args.state_dir)
-    state.mkdir(mode=0o700,parents=True,exist_ok=True)
+    state = Path(args.state_dir)
+    state.mkdir(mode=0o700, parents=True, exist_ok=True)
     if state.stat().st_mode & 0o077:
         raise ValueError("State directory permissions are too broad.")
-    server=BoundedServer(("127.0.0.1",args.port),Handler,Store(state/"profiles.sqlite"),admin,args.public_base)
+
+    server = BoundedServer(("127.0.0.1", args.port), Handler, Store(state / "profiles.sqlite"), admin, args.public_base)
     server.serve_forever(poll_interval=0.5)
 
-if __name__=="__main__":
+
+if __name__ == "__main__":
     main()

@@ -1,8 +1,0 @@
-<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><title>Vanyu 私有订阅管理</title><link rel="stylesheet" href="./dashboard.css"></head>
-<body><main><header><p>VANYU / PRIVATE HOST</p><h1>私有订阅托管</h1><p>自己的服务器，自己的配置。此服务不代抓取任意 URL。</p><a class="pill" href="./convert/">打开订阅转换器 →</a></header>
-<section><h2>管理员登录</h2><label for="admin">管理员令牌（仅本次页面使用）</label><input id="admin" type="password" autocomplete="off" spellcheck="false" placeholder="在服务器安全查看管理员令牌"><button id="login">连接管理端</button><button id="logout" hidden>清除登录</button><p id="status" role="status" aria-live="polite">未连接。</p></section>
-<div id="manager" hidden>
-<section><h2>我的订阅</h2><p>更换配置保持原订阅地址；轮换/删除会立即使旧链接失效。</p><ul id="profiles"></ul><button id="refresh">刷新列表</button></section>
-<section><h2>创建或更新配置</h2><label for="name">名称</label><input id="name" maxlength="80" placeholder="例如：个人 Mihomo"><label for="yaml">来自转换器的 YAML</label><textarea id="yaml" rows="9" autocomplete="off" spellcheck="false"></textarea><label for="file">或导入已下载的 YAML</label><input id="file" type="file" accept=".yaml,.yml,.txt"><button id="save-new">创建私有订阅</button><button id="save-update" disabled>更新选中的订阅（地址不变）</button><p id="selected"></p></section>
-<section id="result" hidden><h2>新私有订阅链接</h2><p>链接即读取授权，只能自己使用。丢失后可轮换生成新地址。</p><input type="password" id="link" readonly autocomplete="off"><button id="reveal">显示/隐藏</button><button id="copy">复制链接</button><button id="forget">清除链接显示</button></section></div>
-<footer>数据只在你的服务器和当前设备存储；不上传至 GitHub。没有远程抓取接口。</footer></main><script src="./dashboard.js" defer></script></body></html>

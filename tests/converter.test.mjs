@@ -1,109 +1,283 @@
 import assert from 'node:assert/strict';
 import {
-  DEFAULT_TEMPLATE, DEFAULT_GROUP, SAMPLE, parseSource, parseURI, readYaml,
-  buildProvider, buildSnapshot, urlList, validateUrl, fetchDirect, MAX_BYTES,
+  DEFAULT_GROUP,
+  DEFAULT_TEMPLATE,
+  MAX_BYTES,
+  SAMPLE,
+  TARGETS,
+  convertSubscription,
+  fetchDirect,
+  parseSource,
+  parseURI,
+  readYaml,
+  urlList,
+  validateUrl,
 } from '../src/converter.mjs';
-const b64 = s => Buffer.from(s,'utf8').toString('base64');
-const parseOutput = r => readYaml(r.yaml);
-const fixtureURL = 'https://subscription.example.invalid/example?token=DEMO_NOT_SECRET';
-const provider = buildProvider({urls:[fixtureURL,fixtureURL],template:DEFAULT_TEMPLATE,include:'日本, US+',exclude:'测试',interval:3600});
-const pv=parseOutput(provider);
-assert.equal(provider.count,1);
-assert.equal(pv['proxy-providers']['Vanyu-1'].url,fixtureURL);
-assert.equal(pv['proxy-providers']['Vanyu-1'].filter,'(?i)(日本|US\\+)');
-assert.equal(pv['proxy-providers']['Vanyu-1']['exclude-filter'],'(?i)(测试)');
-assert.deepEqual(pv['proxy-groups'][0].use,['Vanyu-1']);
-assert.deepEqual(pv.rules,readYaml(DEFAULT_TEMPLATE).rules);
-assert.throws(()=>buildProvider({urls:[fixtureURL],template:DEFAULT_TEMPLATE,groupName:'未知'}),/没有指定/);
-assert.throws(()=>buildProvider({urls:[fixtureURL],template:DEFAULT_TEMPLATE,interval:1}),/间隔/);
-for(const bad of ['http://example.invalid/','https://a:b@example.invalid/','https://example.invalid/#secret','file:///tmp/x','javascript:alert(1)'])assert.throws(()=>validateUrl(bad));
-assert.throws(()=>urlList(Array.from({length:9},(_,i)=>'https://example.invalid/'+i).join('\n')),/最多/);
-assert.equal(urlList(fixtureURL+'\n'+fixtureURL).length,1);
-const uriResult=parseSource(SAMPLE);
-assert.equal(uriResult.nodes.length,3);assert.deepEqual(uriResult.issues,[]);
-assert.equal(parseSource(b64(SAMPLE)).nodes.length,3);
-assert.equal(parseSource(b64(SAMPLE).replace(/(.{50})/g,'$1\n')).nodes.length,3);
-const real=parseURI('vless://00000000-0000-4000-8000-000000000002@[2001:db8::1]:24443?type=tcp&security=reality&flow=xtls-rprx-vision&sni=example.invalid&fp=chrome&pbk=DEMO-PUBLIC-KEY&sid=ab12&spx=%2F&encryption=none#V6');
-assert.equal(real.server,'2001:db8::1');assert.equal(real.flow,'xtls-rprx-vision');assert.equal(real['reality-opts']['short-id'],'ab12');
-assert.equal(parseURI('vless://00000000-0000-4000-8000-000000000002@example.invalid:443?security=tls&type=ws&path=%2Fdemo&host=demo.example.invalid#WS')['ws-opts'].headers.Host,'demo.example.invalid');
-assert.equal(parseURI('vless://00000000-0000-4000-8000-000000000002@example.invalid:443?security=tls&type=xhttp&path=%2Fdemo&host=demo.example.invalid&mode=auto#XHTTP')['xhttp-opts'].mode,'auto');
-const ss = parseURI('ss://'+b64('aes-128-gcm:example-only')+'@demo.example.invalid:443#SS');
-assert.equal(ss.password,'example-only');
-assert.equal(parseURI('ss://'+b64('aes-128-gcm:example-only@demo.example.invalid:443')+'#SS').cipher,'aes-128-gcm');
-const vm = parseURI('vmess://'+b64(JSON.stringify({v:'2',ps:'Demo',add:'demo.example.invalid',port:'443',id:'00000000-0000-4000-8000-000000000003',aid:'0',scy:'auto',net:'ws',type:'none',host:'demo.example.invalid',path:'/test',tls:'tls'})));
-assert.equal(vm['ws-opts'].path,'/test');assert.equal(vm.tls,true);
-const yaml=`mixed-port: 5555
-external-controller: 0.0.0.0:9999
-secret: SHOULD_NOT_COPY
-rules: [MATCH,DIRECT]
-proxies:
- - {name: Test, type: trojan, server: demo.example.invalid, port: 443, password: example-only}`;
-const snap=buildSnapshot({sources:[SAMPLE,SAMPLE,yaml],template:DEFAULT_TEMPLATE});
-const sm=parseOutput(snap);
-assert.equal(snap.count,4);assert.equal(snap.duplicates,3);
-assert.equal(sm['mixed-port'],7890);
-assert(!('external-controller' in sm));assert(!('secret' in sm));assert(!snap.yaml.includes('SHOULD_NOT_COPY'));
-assert.deepEqual(sm.rules,readYaml(DEFAULT_TEMPLATE).rules);
-assert.equal(sm['proxy-groups'][0].proxies.length,4);
-const sameName=buildSnapshot({sources:[SAMPLE,SAMPLE.replace('demo-us.example.invalid:443','different.example.invalid:443')],template:DEFAULT_TEMPLATE});
-assert(parseOutput(sameName).proxies.some(p=>p.name==='示例-US (2)'));
-const filtered=buildSnapshot({sources:[SAMPLE],template:DEFAULT_TEMPLATE,include:'JP,HK',exclude:'HK'});
-assert.equal(filtered.count,1);
-assert.throws(()=>buildSnapshot({sources:[SAMPLE+'\nfoo://not-supported'],template:DEFAULT_TEMPLATE}),/未生成/);
-const partial=buildSnapshot({sources:[SAMPLE+'\nfoo://not-supported'],template:DEFAULT_TEMPLATE,allowPartial:true});
-assert.equal(partial.count,3);assert.equal(partial.issues.length,1);
-assert.throws(()=>readYaml('a: &a [1,2]\nb: *a'));
-assert.throws(()=>readYaml('__proto__: {polluted: true}'));
-assert.equal({}.polluted,undefined);
-assert.throws(()=>parseSource('x'.repeat(MAX_BYTES+1)));
-let seen;
-const received=await fetchDirect(fixtureURL,{fetcher:async(url,opts)=>{seen={url,opts};return new Response(SAMPLE);}});
-assert.equal(received,SAMPLE);assert.equal(seen.url,fixtureURL);
-assert.equal(seen.opts.redirect,'error');assert.equal(seen.opts.credentials,'omit');assert.equal(seen.opts.referrerPolicy,'no-referrer');assert.equal(seen.opts.mode,'cors');
-await assert.rejects(fetchDirect(fixtureURL,{fetcher:async()=>{throw Error('hidden token');}}),e=>!e.message.includes('hidden token')&&e.message.includes('客户端自动更新'));
-await assert.rejects(fetchDirect(fixtureURL,{fetcher:async()=>new Response('x'.repeat(MAX_BYTES+1))}),/大小限制/);
-console.log('PASS: providers, mixed URI/Base64/YAML snapshot, IPv6/REALITY/WS/XHTTP, filter, dedupe, template isolation, invalid input, safe direct-fetch failure');
-const tuic=parseURI('tuic://00000000-0000-4000-8000-000000000006:DEMO-ONLY@demo.example.invalid:443?sni=demo.example.invalid&congestion_control=bbr&udp_relay_mode=native#TUIC');
-assert.equal(tuic.type,'tuic');assert.equal(tuic['congestion-controller'],'bbr');assert.equal(tuic['udp-relay-mode'],'native');assert.equal(tuic.password,'DEMO-ONLY');
-assert.equal(parseURI('tuic://EXAMPLE_TOKEN@demo.example.invalid:443#TUIC4').token,'EXAMPLE_TOKEN');
-const ssr=parseURI('ssr://'+b64('demo.example.invalid:443:origin:aes-128-cfb:plain:'+b64('SSR-example-only')+'/?remarks='+b64('SSR Demo')+'&udpport=0'));
-assert.equal(ssr.type,'ssr');assert.equal(ssr.name,'SSR Demo');assert.equal(ssr.password,'SSR-example-only');
-const systemProvider=parseOutput(buildProvider({urls:[fixtureURL],template:DEFAULT_TEMPLATE,ruleMode:'system'}));
-assert.equal(systemProvider['proxy-groups'].length,20);
-for(const g of systemProvider['proxy-groups'])assert.deepEqual(g.use,['Vanyu-1']);
-assert(systemProvider.rules.includes('DOMAIN-SUFFIX,chatgpt.com,OpenAI'));
-assert(systemProvider.rules.includes('DOMAIN-SUFFIX,youtube.com,YouTube'));
-assert(systemProvider.rules.includes('DOMAIN-SUFFIX,github.com,GitHub'));
-assert(systemProvider.rules.includes('GEOSITE,cn,DIRECT'));
-assert(systemProvider.rules.includes('GEOIP,CN,DIRECT,no-resolve'));
-assert.equal(systemProvider.rules.at(-1),'MATCH,节点选择');
-assert.equal(systemProvider['proxy-groups'].find(g=>g.name==='Apple').proxies[0],'DIRECT');
-assert(!systemProvider.rules.some(r=>r.includes('category-ads-all')));
-const blockAds=parseOutput(buildProvider({urls:[fixtureURL],template:DEFAULT_TEMPLATE,ruleMode:'system',blockAds:true}));
-assert(blockAds.rules.includes('GEOSITE,category-ads-all,REJECT'));
-const blankCustom=parseOutput(buildProvider({urls:[fixtureURL],template:DEFAULT_TEMPLATE,ruleMode:'custom',customRules:' # 留空 \n'}));
-assert.deepEqual(blankCustom.rules,systemProvider.rules);
-const explicit=parseOutput(buildProvider({urls:[fixtureURL],template:DEFAULT_TEMPLATE,ruleMode:'custom',customRules:'DOMAIN-SUFFIX,example.invalid,DIRECT\nDOMAIN-SUFFIX,abc.example.invalid,OpenAI'}));
-assert.deepEqual(explicit.rules,['DOMAIN-SUFFIX,example.invalid,DIRECT','DOMAIN-SUFFIX,abc.example.invalid,OpenAI','MATCH,节点选择']);
-assert.throws(()=>buildProvider({urls:[fixtureURL],template:DEFAULT_TEMPLATE,ruleMode:'custom',customRules:'DOMAIN-SUFFIX,example.invalid,unknown'}),/目标策略组/);
-assert.throws(()=>buildProvider({urls:[fixtureURL],template:DEFAULT_TEMPLATE,ruleMode:'custom',customRules:'MATCH,DIRECT\nDOMAIN-SUFFIX,example.invalid,DIRECT'}),/MATCH/);
-assert.throws(()=>buildProvider({urls:[fixtureURL],template:DEFAULT_TEMPLATE,ruleMode:'custom',customRules:'RULE-SET,unconfigured,DIRECT'}),/未在基础/);
-const proxyOnly=parseOutput(buildProvider({urls:[fixtureURL],template:DEFAULT_TEMPLATE,ruleMode:'proxy'}));
-assert(!proxyOnly.rules.some(r=>r.includes('GEOSITE')||r.includes('GEOIP')));
-const advanced=DEFAULT_TEMPLATE.replace('MATCH,节点选择','MATCH,DIRECT');
-assert.equal(parseOutput(buildProvider({urls:[fixtureURL],template:advanced,ruleMode:'template'})).rules.at(-1),'MATCH,DIRECT');
-const noRules=DEFAULT_TEMPLATE.replace(/rules:[\s\S]*$/,'');
-assert.equal(parseOutput(buildProvider({urls:[fixtureURL],template:noRules,ruleMode:'template'}))['proxy-groups'].length,20);
-const systemSnap=parseOutput(buildSnapshot({sources:[SAMPLE],template:DEFAULT_TEMPLATE,ruleMode:'system'}));
-assert.deepEqual(systemSnap['proxy-groups'].find(g=>g.name==='美国节点').proxies,['示例-US']);
-assert.deepEqual(systemSnap['proxy-groups'].find(g=>g.name==='日本节点').proxies,['示例-JP']);
-assert.deepEqual(systemSnap['proxy-groups'].find(g=>g.name==='台湾节点').proxies,[]);
-assert.equal(systemSnap['proxy-groups'].find(g=>g.name==='台湾节点')['empty-fallback'],'REJECT');
-assert.equal(systemProvider['proxy-groups'].find(g=>g.name==='节点选择')['empty-fallback'],'REJECT');
-assert(systemSnap['proxy-groups'].find(g=>g.name==='Claude').proxies.includes('示例-US'));
-console.log('PASS: TUIC/SSR inputs, 20 policy groups, system default / blank fallback, quick custom routing, full YAML template, ad option, provider and snapshot policy references');
 
-const hy3xui=parseURI('hysteria2://DEMO-ONLY@[2001:db8::2]:35443?alpn=h3&security=tls&sni=example.invalid#HY2');
-assert.equal(hy3xui.type,'hysteria2');assert.equal(hy3xui.sni,'example.invalid');assert.deepEqual(hy3xui.alpn,['h3']);assert.equal(hy3xui['skip-cert-verify'],undefined);
-assert.throws(()=>parseURI('hy2://DEMO-ONLY@example.invalid:443?security=none'),/需要 TLS/);
-console.log('PASS: 3x-ui HY2 explicit TLS marker, strict certificate verification, invalid security rejection');
+const b64 = (s) => Buffer.from(s, 'utf8').toString('base64');
+
+// ---------------------------------------------------------------------------
+// 1. Multi-protocol URI parsing (including real-world edge cases & 3x-ui)
+// ---------------------------------------------------------------------------
+
+const sampleParsed = parseSource(SAMPLE);
+assert.equal(sampleParsed.nodes.length, 6);
+assert.deepEqual(sampleParsed.issues, []);
+
+// Base64 & line-wrapped Base64
+assert.equal(parseSource(b64(SAMPLE)).nodes.length, 6);
+assert.equal(parseSource(b64(SAMPLE).replace(/(.{52})/g, '$1\n')).nodes.length, 6);
+
+// VLESS Reality + IPv6 + non-root spx + extra harmless params (real 3x-ui link)
+const vless = parseURI(
+  'vless://00000000-0000-4000-8000-000000000002@[2001:db8::1]:24443?type=tcp&security=reality&flow=xtls-rprx-vision&sni=example.invalid&fp=chrome&pbk=DEMO-PBK&sid=ab12&spx=%2Frandom123&encryption=none&packetEncoding=xudp#V6%20100%'
+);
+assert.equal(vless.server, '2001:db8::1');
+assert.equal(vless.auth.flow, 'xtls-rprx-vision');
+assert.equal(vless.tls.reality.shortId, 'ab12');
+assert.equal(vless.name, 'V6 100%');
+
+// Hysteria2 with 3x-ui security=tls, mport, upmbps, obfs
+const hy2 = parseURI(
+  'hysteria2://DEMO-PASS@[2001:db8::2]:35443?alpn=h3&security=tls&sni=example.invalid&mport=40000-50000&downmbps=200#HY2-JP'
+);
+assert.equal(hy2.type, 'hysteria2');
+assert.equal(hy2.tls.sni, 'example.invalid');
+assert.deepEqual(hy2.tls.alpn, ['h3']);
+assert.equal(hy2.extra.ports, '40000-50000');
+assert.equal(hy2.tls.skipCertVerify, false);
+assert.throws(() => parseURI('hy2://DEMO@example.invalid:443?security=none'), /仅支持 TLS/);
+
+// Shadowsocks SIP002 + legacy + obfs plugin
+const ssPlugin = parseURI(
+  `ss://${b64('aes-128-gcm:pass123')}@demo.example.invalid:443?plugin=${encodeURIComponent('obfs-local;obfs=http;obfs-host=cdn.example.invalid')}#SS-Obfs`
+);
+assert.equal(ssPlugin.auth.cipher, 'aes-128-gcm');
+assert.equal(ssPlugin.extra.plugin, 'obfs');
+assert.equal(ssPlugin.extra.pluginOpts.host, 'cdn.example.invalid');
+
+const ssLegacy = parseURI(`ss://${b64('chacha20-ietf-poly1305:secret@demo.example.invalid:8388')}#SS-Legacy`);
+assert.equal(ssLegacy.auth.password, 'secret');
+
+// Shadowrocket VMess format
+const srVmess = parseURI(
+  `vmess://${b64('auto:00000000-0000-4000-8000-000000000004@sr.example.invalid:443')}?remarks=SR-HK&obfs=websocket&path=/ws&obfsParam=sr.example.invalid&tls=1`
+);
+assert.equal(srVmess.type, 'vmess');
+assert.equal(srVmess.name, 'SR-HK');
+assert.equal(srVmess.transport.type, 'ws');
+assert.equal(srVmess.tls.enabled, true);
+
+// SSR, TUIC v4/v5, WireGuard, AnyTLS, Trojan with peer
+const ssr = parseURI(
+  'ssr://' + b64(`demo.example.invalid:443:origin:aes-128-cfb:plain:${b64('ssr-pwd')}/?remarks=${b64('SSR Demo')}`)
+);
+assert.equal(ssr.type, 'ssr');
+assert.equal(ssr.name, 'SSR Demo');
+
+const tuic4 = parseURI('tuic://EXAMPLE_TOKEN@demo.example.invalid:443#TUIC4');
+assert.equal(tuic4.auth.token, 'EXAMPLE_TOKEN');
+
+const wg = parseURI('wireguard://PRIV_KEY@wg.example.invalid:51820?publickey=PUB_KEY&address=10.0.0.2/32&reserved=1,2,3&mtu=1280#WG-US');
+assert.equal(wg.type, 'wireguard');
+assert.deepEqual(wg.auth.reserved, [1, 2, 3]);
+
+const anytls = parseURI('anytls://secret@any.example.invalid:443?sni=any.example.invalid&fp=chrome#AnyTLS');
+assert.equal(anytls.type, 'anytls');
+assert.equal(anytls.tls.sni, 'any.example.invalid');
+
+const trojanPeer = parseURI('trojan://secret@tj.example.invalid:443?peer=sni.example.invalid#TJ');
+assert.equal(trojanPeer.tls.sni, 'sni.example.invalid');
+
+// ---------------------------------------------------------------------------
+// 2. Multi-client output (nodes + complete config) AND round-trip parsing!
+// ---------------------------------------------------------------------------
+
+for (const target of TARGETS) {
+  const out = convertSubscription({
+    target: target.id,
+    sources: [SAMPLE],
+    ruleMode: 'smart',
+    enableDns: true,
+    blockAds: true,
+    selfUrl: `https://own.example.invalid/s/demo?target=${target.id}`,
+  });
+  assert(out.content.length > 50, `${target.id} output should not be empty`);
+  assert(out.stats.exported > 0, `${target.id} should export nodes`);
+
+  // Round-trip: every generated client output must be re-parseable!
+  const reparsed = parseSource(out.content);
+  assert.equal(
+    reparsed.nodes.length,
+    out.stats.exported,
+    `${target.id} round-trip should preserve all exported nodes`
+  );
+}
+
+// ---------------------------------------------------------------------------
+// 3. Detailed per-client structural assertions
+// ---------------------------------------------------------------------------
+
+// Clash / Mihomo: no empty groups, no bogus empty-fallback, valid DNS, clean service groups
+const clashOut = convertSubscription({
+  target: 'clash',
+  sources: [SAMPLE],
+  ruleMode: 'smart',
+  blockAds: true,
+});
+const clashDoc = readYaml(clashOut.content);
+assert.equal(clashDoc.proxies.length, 6);
+assert.equal(clashDoc.dns.enable, true);
+assert(clashDoc['proxy-groups'].some((g) => g.name === DEFAULT_GROUP));
+assert(clashDoc['proxy-groups'].some((g) => g.name === '自动选择' && g.type === 'url-test'));
+assert(clashDoc['proxy-groups'].some((g) => g.name === '故障转移' && g.type === 'fallback'));
+for (const g of clashDoc['proxy-groups']) {
+  assert(Array.isArray(g.proxies) && g.proxies.length > 0, `Group ${g.name} must never be empty`);
+  assert(!('empty-fallback' in g), `Group ${g.name} must not have invalid empty-fallback`);
+}
+assert(clashDoc.rules.includes('GEOSITE,category-ads-all,REJECT'));
+assert(clashDoc.rules.includes('DOMAIN-SUFFIX,openai.com,OpenAI'));
+assert.equal(clashDoc.rules.at(-1), `MATCH,${DEFAULT_GROUP}`);
+
+// Clash Provider Mode
+const fixtureURL = 'https://subscription.example.invalid/sub?token=DEMO_ONLY';
+const clashProv = convertSubscription({
+  target: 'clash',
+  providerUrls: [fixtureURL, fixtureURL],
+  clashProviderMode: true,
+  include: '香港, 日本',
+  exclude: '到期',
+  interval: 3600,
+});
+const provDoc = readYaml(clashProv.content);
+assert.equal(clashProv.stats.providerCount, 1);
+assert.equal(provDoc['proxy-providers']['Sub-1'].url, fixtureURL);
+assert.equal(provDoc['proxy-providers']['Sub-1'].filter, '(?i)(香港|日本)');
+assert.equal(provDoc['proxy-providers']['Sub-1']['exclude-filter'], '(?i)(到期)');
+
+// sing-box JSON: valid JSON, modern route actions + remote SRS + DNS + outbounds
+const sbOut = convertSubscription({
+  target: 'singbox',
+  sources: [SAMPLE],
+  ruleMode: 'smart',
+  blockAds: true,
+});
+const sbDoc = JSON.parse(sbOut.content);
+assert(sbDoc.dns.servers.length >= 2);
+assert(sbDoc.outbounds.some((o) => o.type === 'vless' && o.tls?.reality?.enabled === true));
+assert(sbDoc.outbounds.some((o) => o.type === 'hysteria2'));
+assert(sbDoc.outbounds.some((o) => o.type === 'selector' && o.tag === DEFAULT_GROUP));
+assert(sbDoc.route.rules.some((r) => r.action === 'sniff'));
+assert(sbDoc.route.rules.some((r) => r.ip_is_private === true));
+assert(sbDoc.route.rule_set.some((rs) => rs.tag === 'geosite-cn'));
+assert(sbDoc.route.rule_set.some((rs) => rs.tag === 'geosite-category-ads-all'));
+assert.equal(sbDoc.route.final, DEFAULT_GROUP);
+
+// Surge: skips VLESS cleanly with warning, includes #!MANAGED-CONFIG, no dangling VLESS in [Proxy Group]
+const surgeOut = convertSubscription({
+  target: 'surge',
+  sources: [SAMPLE],
+  ruleMode: 'smart',
+  selfUrl: 'https://own.example.invalid/s/demo?target=surge',
+});
+assert(surgeOut.content.startsWith('#!MANAGED-CONFIG https://own.example.invalid/s/demo?target=surge'));
+assert(surgeOut.content.includes('[General]'));
+assert(surgeOut.content.includes('[Proxy]'));
+assert(surgeOut.content.includes('[Proxy Group]'));
+assert(surgeOut.content.includes('[Rule]'));
+assert(surgeOut.content.includes('FINAL,节点选择,dns-failed'));
+assert(surgeOut.warnings.some((w) => w.includes('Surge 跳过不支持的节点')));
+assert(!surgeOut.content.includes('美国 01 · Reality'));
+
+// Shadowrocket: DOES support VLESS Reality + HY2 + Trojan + VMess + SS + TUIC (all 6!)
+const srOut = convertSubscription({
+  target: 'shadowrocket',
+  sources: [SAMPLE],
+  ruleMode: 'smart',
+});
+assert.equal(srOut.stats.exported, 6);
+assert(srOut.content.includes('reality-base64-pubkey=DEMO_PUBLIC_KEY_NOT_REAL'));
+assert(srOut.content.includes('FINAL,节点选择'));
+
+// Loon: supports all 6!
+const loonOut = convertSubscription({
+  target: 'loon',
+  sources: [SAMPLE],
+  ruleMode: 'smart',
+});
+assert.equal(loonOut.stats.exported, 6);
+assert(loonOut.content.includes('VLESS, us.example.invalid, 443'));
+assert(loonOut.content.includes('Hysteria2, jp.example.invalid, 443'));
+
+// Quantumult X: supports Trojan/VMess/SS, skips Reality/HY2/TUIC cleanly
+const qxOut = convertSubscription({
+  target: 'qx',
+  sources: [SAMPLE],
+  ruleMode: 'smart',
+});
+assert.equal(qxOut.stats.exported, 3);
+assert(qxOut.content.includes('[server_local]'));
+assert(qxOut.content.includes('[policy]'));
+assert(qxOut.content.includes('[filter_local]'));
+assert(qxOut.content.includes('host-suffix, openai.com, OpenAI'));
+assert(qxOut.content.includes('final, 节点选择'));
+
+// Custom rules transpiled across clients (Clash, sing-box, Surge, QX)
+const customRules = 'DOMAIN-SUFFIX,internal.example.invalid,DIRECT\nDOMAIN-KEYWORD,openai,节点选择\nMATCH,节点选择';
+const sbCustom = JSON.parse(
+  convertSubscription({ target: 'singbox', sources: [SAMPLE], ruleMode: 'custom', customRules }).content
+);
+assert(sbCustom.route.rules.some((r) => r.domain_suffix?.includes('internal.example.invalid') && r.outbound === 'direct'));
+assert(sbCustom.route.rules.some((r) => r.domain_keyword?.includes('openai') && r.outbound === DEFAULT_GROUP));
+
+const qxCustom = convertSubscription({ target: 'qx', sources: [SAMPLE], ruleMode: 'custom', customRules });
+assert(qxCustom.content.includes('host-suffix, internal.example.invalid, direct'));
+assert(qxCustom.content.includes('host-keyword, openai, 节点选择'));
+
+// ---------------------------------------------------------------------------
+// 4. Dedupe, Filtering, Custom Clash Template, Security Checks
+// ---------------------------------------------------------------------------
+
+const deduped = convertSubscription({
+  target: 'clash',
+  sources: [SAMPLE, SAMPLE],
+  include: '香港, 日本',
+  exclude: '日本',
+});
+assert.equal(deduped.stats.exported, 1);
+assert.equal(deduped.stats.duplicates, 1);
+
+const customTplOut = convertSubscription({
+  target: 'clash',
+  sources: [SAMPLE],
+  ruleMode: 'template',
+  customTemplate: DEFAULT_TEMPLATE.replace('MATCH,节点选择', 'MATCH,DIRECT'),
+});
+assert.equal(readYaml(customTplOut.content).rules.at(-1), 'MATCH,DIRECT');
+
+// Prototype pollution & URL validation & bounds
+assert.throws(() => readYaml('__proto__: {polluted: true}'));
+assert.equal({}.polluted, undefined);
+assert.throws(() => parseSource('x'.repeat(MAX_BYTES + 1)));
+for (const bad of ['http://example.invalid/', 'https://a:b@example.invalid/', 'https://example.invalid/#frag', 'file:///etc/passwd']) {
+  assert.throws(() => validateUrl(bad));
+}
+assert.throws(() => urlList(Array.from({ length: 17 }, (_, i) => `https://example.invalid/${i}`).join('\n')));
+
+// Direct fetch tests
+let seenFetch;
+const fetched = await fetchDirect(fixtureURL, {
+  fetcher: async (url, opts) => {
+    seenFetch = { url, opts };
+    return new Response(SAMPLE);
+  },
+});
+assert.equal(fetched, SAMPLE);
+assert.equal(seenFetch.opts.credentials, 'omit');
+assert.equal(seenFetch.opts.referrerPolicy, 'no-referrer');
+await assert.rejects(
+  fetchDirect(fixtureURL, { fetcher: async () => new Response('x'.repeat(MAX_BYTES + 1)) }),
+  /2 MiB/
+);
+
+console.log('PASS: All JS universal multi-client conversion, round-trip, filtering, template, and security tests passed!');

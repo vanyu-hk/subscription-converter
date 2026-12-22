@@ -1,100 +1,260 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Vanyu 订阅规则转换</title>  <script type="module" crossorigin src="./assets/index-BUHT2wh7.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-BCt6JMS6.css">
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="referrer" content="no-referrer" />
+  <title>Vanyu · 通用订阅转换器</title>
+  <script type="module" crossorigin src="./assets/index-CaYAI9w2.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-mlwoyUpg.css">
 </head>
-<body><header class="site-header"><div class="frame header"><span class="brand">Vanyu · 订阅工具</span><button id="theme-toggle" type="button">切换主题</button></div></header><main class="frame"><section class="intro"><p class="eyebrow">NETWORK / PRIVATE BY DESIGN</p><h1>订阅规则转换</h1><p>粘贴订阅，选择客户端，自动套用默认分流规则。</p><a class="section-link" href="../" id="hosting-home" hidden>返回私有托管管理 →</a></section>  <div class="converter-panel quick-form">
-    <div class="converter-step"><span>01</span><h2>原订阅与目标客户端</h2></div>
-    <label class="converter-label" for="converter-urls">原订阅链接（小火箭、3x-ui、Clash 等，每行一个，最多 8 个）</label>
-    <textarea id="converter-urls" rows="3" placeholder="https://subscription.example.invalid/…" autocomplete="off" autocapitalize="off" spellcheck="false" data-sensitive></textarea>
-    <label class="converter-label" for="converter-target">目标客户端</label>
-    <select id="converter-target" class="converter-select">
-      <option value="openclash">OpenClash（Mihomo 内核）</option>
-      <option value="verge">Clash Verge Rev（Mihomo）</option>
-      <option value="android">Clash Meta for Android</option>
-      <option value="mihomo">其他 Mihomo / Clash Meta 客户端</option>
-    </select>
-    <p class="converter-hint" id="target-hint">默认：系统智能分流，原订阅由客户端自动更新。</p>
-    <p class="privacy-note">🔒 不经第三方转换服务，不保存浏览历史。</p>
-    <details id="advanced-settings" class="converter-template advanced-settings">
-      <summary>高级选项 <span>可选 · 默认无需填写</span></summary>
-      <h3>更新与节点来源</h3>
-    <fieldset class="converter-modes">
-      <legend class="converter-sr">转换方式</legend>
-      <label class="converter-mode"><input type="radio" name="convert-mode" value="provider" checked/><span><strong>客户端自动更新</strong><small>推荐 · 无需网页拉取，客户端按间隔从原地址更新节点。</small></span></label>
-      <label class="converter-mode"><input type="radio" name="convert-mode" value="snapshot"/><span><strong>静态节点快照</strong><small>浏览器直接读取订阅，或本地导入节点内容；导出一次性配置。</small></span></label>
-    </fieldset>
-    <p id="provider-hint" class="converter-hint">常见小火箭/3x-ui 节点订阅（URI 列表或 Base64）及 Clash 节点 YAML 可由 Mihomo provider 读取。生成时不拉取链接，由客户端从原地址更新；小火箭完整 .conf 分流配置不是节点订阅。</p>
-    <div id="snapshot-fields" hidden>
-      <p class="converter-hint">浏览器仅可读取允许跨域的 HTTPS 地址。失败时，请使用客户端自动更新模式，或手动下载源文件后在此导入。</p>
-      <label class="converter-label" for="converter-source">粘贴小火箭 / 3x-ui 分享节点、Base64 或 Clash YAML（可与 URL 合并）</label>
-      <textarea id="converter-source" rows="5" placeholder="proxies: … 或 vless://… / hysteria2://… / vmess://… / ss://… / ssr://… / tuic://… / Base64" autocomplete="off" autocapitalize="off" spellcheck="false" data-sensitive></textarea>
-      <div class="converter-actions"><label class="btn btn-ghost file-pick">选择本地订阅文件<input id="converter-source-file" type="file" accept=".yaml,.yml,.txt,.conf,text/plain,application/yaml"/></label>
-        <button class="btn btn-ghost" id="converter-example" type="button">加载虚构示例</button></div>
-      <label class="converter-check"><input id="converter-partial" type="checkbox"/> 明确允许跳过暂不支持的节点（默认不跳过）</label>
+<body>
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <div class="brand-wrap">
+        <span class="brand-dot" aria-hidden="true"></span>
+        <span class="brand">Vanyu 通用订阅转换</span>
+        <span id="env-badge" class="badge badge-muted">本地离线模式</span>
+      </div>
+      <nav class="nav-tabs" aria-label="主功能切换">
+        <button id="tab-convert" class="nav-tab active" type="button" data-tab="convert">订阅转换</button>
+        <button id="tab-links" class="nav-tab" type="button" data-tab="links">托管链接管理</button>
+      </nav>
+      <button id="theme-toggle" class="btn btn-sm btn-ghost" type="button" aria-label="切换深浅色主题">深/浅色</button>
     </div>
-      <h3>自定义配置与规则</h3>
-    <p class="converter-hint">使用下方基础模板，或粘贴自己信任的 YAML。可以使用系统规则，也可以导入可信的完整 YAML（保留原 DNS、策略组、分流）。系统默认会追加节点至独立服务策略组；完整模板模式仅追加到你指定的策略组。</p>
-    <label class="converter-label" for="converter-rules-mode">选择分流规则</label>
-    <select id="converter-rules-mode" class="converter-select">
-      <option value="system" selected>系统默认 · 智能分流（推荐）</option>
-      <option value="proxy">简洁分流 · 局域网直连，其他走代理</option>
-      <option value="custom">自定义 · 逐条输入规则</option>
-      <option value="template">完全自定义 · 使用基础 YAML 内的规则</option>
-    </select>
-    <p id="rules-mode-hint" class="converter-hint">默认包含 OpenAI、Claude、Gemini、YouTube、Netflix、Disney+、Telegram、社交媒体、Google、GitHub、Apple、Microsoft 等独立策略组和 5 个地区组，国内直连，其余走节点选择。GeoSite/GeoIP 需客户端地理规则支持。</p>
-    <label id="ads-field" class="converter-check"><input id="converter-ads" type="checkbox"/> 可选：启用基础广告拦截（需要 GeoSite，默认关闭）</label>
-    <div id="custom-rules-field" hidden><label class="converter-label" for="converter-custom-rules">自定义规则，每行一条（空白则回到系统默认）</label>
-      <textarea id="converter-custom-rules" rows="5" placeholder="DOMAIN-SUFFIX,example.com,DIRECT&#10;DOMAIN-SUFFIX,example.net,节点选择&#10;MATCH,节点选择" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
-      <p class="converter-hint">常用 DOMAIN、DOMAIN-SUFFIX、DOMAIN-KEYWORD、GEOSITE、GEOIP、IP-CIDR、RULE-SET、MATCH；未写 MATCH 时自动补兜底。复杂规则选择完整 YAML。</p></div>
-        <div class="converter-grid">
-      <label class="converter-field"><span>目标策略组名称</span><input id="converter-group" value="节点选择" autocomplete="off" data-sensitive/></label>
-      <label class="converter-field" id="interval-field"><span>自动更新间隔（秒）</span><input id="converter-interval" type="number" min="900" max="604800" step="60" value="3600"/></label>
-      <label class="converter-field"><span>保留节点关键词（可选）</span><input id="converter-include" placeholder="香港, 日本, US" autocomplete="off" data-sensitive/></label>
-      <label class="converter-field"><span>排除节点关键词（可选）</span><input id="converter-exclude" placeholder="剩余流量, 到期" autocomplete="off" data-sensitive/></label>
-    </div>
-    <p class="converter-hint">关键词不区分大小写，逗号分隔。更复杂的分流可直接编辑规则列表。</p>
-    <details class="converter-template">
-      <summary>基础 YAML 模板</summary>
-      <textarea id="converter-template" rows="13" autocomplete="off" autocapitalize="off" spellcheck="false" data-sensitive></textarea>
-      <div class="converter-actions"><label class="btn btn-ghost file-pick">导入模板文件<input id="converter-template-file" type="file" accept=".yaml,.yml,text/plain,application/yaml"/></label>
-        <button type="button" id="converter-template-reset" class="btn btn-ghost">恢复默认模板</button></div>
-    </details>
-    </details>
-    <section id="hosting-auth" class="converter-template" hidden>
-      <strong>私有订阅链接</strong>
-      <p class="converter-hint">只发送到自己的 HTTPS 服务器，随机链接可更新或撤销。</p>
-      <label class="converter-label" for="hosting-name">配置名称（选填）</label><input class="hosting-input" id="hosting-name" maxlength="80" autocomplete="off" placeholder="个人订阅">
-      <label class="converter-label" for="hosting-token">管理员令牌</label><input class="hosting-input" id="hosting-token" type="password" autocomplete="off">
-    </section>
-    <p id="static-notice" class="converter-hint">当前是本地转换页面。可生成包含规则与订阅源的 YAML；在线订阅链接须通过自己的私有托管入口生成。</p>
-    <div class="converter-step generate-heading"><span>02</span><h2>生成结果</h2></div>
-    <div class="converter-actions"><button type="button" id="converter-generate" class="btn btn-primary">一键生成配置</button>
-      <button type="button" id="converter-clear" class="btn btn-ghost">清空敏感数据</button></div>
-    <p id="converter-status" role="status" aria-live="polite" class="converter-status">准备就绪。生成前不会访问订阅地址。</p>
-    <div id="converter-result" hidden>
-      <div class="converter-summary" id="converter-summary"></div>
-      <p class="converter-hint">配置可能含订阅令牌及节点凭据，仅保存在自己设备。默认隐藏内容。</p>
+  </header>
 
-      <section id="hosting-fields" class="converter-template" hidden>
-        <strong>你的完整订阅链接</strong>
-        <p class="converter-hint">含分流配置及订阅源，客户端导入后自动更新节点（静态快照除外）。链接即读取授权，请勿公开。</p>
-        <div id="hosting-result" hidden>
-          <label class="converter-label" for="hosting-link">私有读取链接（请仅自己保存）</label><input class="hosting-input" id="hosting-link" type="password" readonly autocomplete="off">
-          <div class="converter-actions"><button id="hosting-reveal" class="btn btn-ghost" type="button">显示/隐藏</button><button id="hosting-copy" class="btn btn-ghost" type="button">复制链接</button><a class="section-link" href="../">管理、更新与撤销 →</a></div>
-        </div></section>
-      <div class="converter-actions"><button class="btn btn-primary" id="converter-download" type="button">下载 YAML</button>
-        <button class="btn btn-ghost" id="converter-copy" type="button">复制配置</button></div>
-      <details id="converter-reveal" class="converter-template"><summary>查看敏感配置（含凭据，谨慎展开）</summary>
-        <textarea id="converter-output" readonly rows="13" autocomplete="off" spellcheck="false" data-sensitive></textarea></details>
+  <main class="container">
+    <section class="hero">
+      <p class="eyebrow">UNIVERSAL SUBSCRIPTION CONVERTER</p>
+      <h1>一次配置，输出全客户端完整订阅</h1>
+      <p class="hero-desc">
+        支持 URI / Base64 / Clash YAML / sing-box JSON / Surge / Shadowrocket / Loon / Quantumult X 输入，
+        统一转换为 <strong>同时包含节点与分流配置</strong> 的多客户端配置文件与托管订阅链接。
+      </p>
+    </section>
+
+    <!-- ==================== TAB 1: CONVERTER ==================== -->
+    <div id="view-convert">
+      <div id="editing-banner" class="banner" hidden>
+        <div>
+          <strong>正在编辑托管配置：<span id="editing-name"></span></strong>
+          <span class="muted">保存后将热更新配置内容，原多客户端订阅链接保持不变。</span>
+        </div>
+        <button id="cancel-edit" class="btn btn-sm btn-ghost" type="button">退出编辑</button>
+      </div>
+
+      <!-- STEP 1: SOURCES -->
+      <section class="card">
+        <div class="card-head">
+          <span class="step-num">01</span>
+          <div>
+            <h2>输入订阅源或节点</h2>
+            <p class="hint">可同时填写上游订阅链接和本地节点内容，转换器会自动合并、去重并统一分流。</p>
+          </div>
+        </div>
+
+        <label class="field-label" for="input-urls">上游订阅链接（HTTPS，每行一个，最多 16 个）</label>
+        <textarea id="input-urls" rows="3" placeholder="https://example.invalid/sub?token=..." autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+        <p id="urls-hint" class="hint">连接自有服务端后，后端会安全拉取上游订阅并定期刷新；纯浏览器模式仅支持开启 CORS 的链接，否则请粘贴内容或上传文件。</p>
+
+        <label class="field-label" for="input-inline">粘贴节点链接 / Base64 / Clash YAML / sing-box JSON / Surge / QX 配置</label>
+        <textarea id="input-inline" rows="6" placeholder="vless://... / hysteria2://... / trojan://... / vmess://... / ss://... / tuic://... 或完整 YAML / JSON / .conf" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+
+        <div class="action-row">
+          <label class="btn btn-ghost file-btn">
+            导入本地文件
+            <input id="input-file" type="file" accept=".yaml,.yml,.json,.conf,.txt,text/plain,application/yaml,application/json" />
+          </label>
+          <button id="btn-sample" class="btn btn-ghost" type="button">加载多协议示例</button>
+          <button id="btn-clear" class="btn btn-ghost" type="button">清空敏感数据</button>
+        </div>
+      </section>
+
+      <!-- STEP 2: RULES & OPTIONS -->
+      <section class="card">
+        <div class="card-head">
+          <span class="step-num">02</span>
+          <div>
+            <h2>分流规则与节点处理</h2>
+            <p class="hint">同一套分流策略自动转译到 Clash、sing-box、Surge、Shadowrocket、Loon、Quantumult X。</p>
+          </div>
+        </div>
+
+        <div class="grid-2">
+          <label class="field">
+            <span>分流模式</span>
+            <select id="opt-rule-mode">
+              <option value="smart" selected>智能分流（推荐 · 地区组 + AI/流媒体/常见服务 + 绕过大陆）</option>
+              <option value="direct_cn">简洁绕过大陆（地区组 + 国内直连，其余代理）</option>
+              <option value="global">全局代理（仅局域网直连，零 GeoDB 依赖）</option>
+              <option value="custom">自定义规则（逐行编写，自动转译全客户端）</option>
+              <option value="template">Clash 自定义完整 YAML 模板</option>
+            </select>
+          </label>
+
+          <label class="field">
+            <span>主策略组名称</span>
+            <input id="opt-group" type="text" value="节点选择" maxlength="64" autocomplete="off" />
+          </label>
+
+          <label class="field">
+            <span>保留关键词（可选，逗号分隔）</span>
+            <input id="opt-include" type="text" placeholder="香港, 日本, US, Reality" autocomplete="off" />
+          </label>
+
+          <label class="field">
+            <span>排除关键词（可选，逗号分隔）</span>
+            <input id="opt-exclude" type="text" placeholder="剩余流量, 到期, 官网, 倍率" autocomplete="off" />
+          </label>
+        </div>
+
+        <p id="rule-mode-desc" class="hint"></p>
+
+        <div id="custom-rules-wrap" class="sub-box" hidden>
+          <label class="field-label" for="opt-custom-rules">自定义规则（每行一条，支持 DOMAIN / DOMAIN-SUFFIX / DOMAIN-KEYWORD / IP-CIDR / GEOIP / GEOSITE / MATCH）</label>
+          <textarea id="opt-custom-rules" rows="5" placeholder="DOMAIN-SUFFIX,openai.com,节点选择&#10;DOMAIN-SUFFIX,example.cn,DIRECT&#10;GEOIP,CN,DIRECT,no-resolve&#10;MATCH,节点选择" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+        </div>
+
+        <div id="custom-template-wrap" class="sub-box" hidden>
+          <label class="field-label" for="opt-custom-template">Clash / Mihomo 基础 YAML 模板（其他客户端将自动回退智能分流）</label>
+          <textarea id="opt-custom-template" rows="10" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+          <div class="action-row">
+            <label class="btn btn-sm btn-ghost file-btn">
+              导入模板 YAML
+              <input id="input-template-file" type="file" accept=".yaml,.yml,text/plain" />
+            </label>
+            <button id="btn-template-reset" class="btn btn-sm btn-ghost" type="button">恢复默认模板</button>
+          </div>
+        </div>
+
+        <div class="checks-grid">
+          <label class="check"><input id="opt-dns" type="checkbox" checked /><span>内置防泄漏 DNS 配置</span></label>
+          <label class="check"><input id="opt-dedupe" type="checkbox" checked /><span>节点自动去重</span></label>
+          <label class="check"><input id="opt-emoji" type="checkbox" /><span>自动补充地区旗帜 Emoji</span></label>
+          <label class="check"><input id="opt-ads" type="checkbox" /><span>启用广告拦截（GeoSite / SRS）</span></label>
+          <label class="check"><input id="opt-partial" type="checkbox" checked /><span>跳过无法解析的单条节点</span></label>
+          <label class="check"><input id="opt-clash-provider" type="checkbox" /><span>仅 Clash：使用 proxy-providers 远程源</span></label>
+        </div>
+
+        <details class="advanced-box">
+          <summary>高级设置（自动刷新间隔）</summary>
+          <div class="grid-2 advanced-inner">
+            <label class="field">
+              <span>托管刷新 / Provider 间隔（秒）</span>
+              <input id="opt-interval" type="number" min="300" max="604800" step="60" value="1800" />
+            </label>
+          </div>
+        </details>
+      </section>
+
+      <!-- STEP 3: TARGET CLIENT & OUTPUT -->
+      <section class="card">
+        <div class="card-head">
+          <span class="step-num">03</span>
+          <div>
+            <h2>选择目标客户端并生成</h2>
+            <p class="hint">点击任意客户端立即切换输出格式；导出文件与订阅链接均同时包含节点与完整分流配置。</p>
+          </div>
+        </div>
+
+        <div id="target-pills" class="pill-group" role="tablist" aria-label="目标客户端"></div>
+        <p id="target-desc" class="hint"></p>
+
+        <div class="action-row">
+          <button id="btn-generate" class="btn btn-primary" type="button">生成当前客户端配置</button>
+          <button id="btn-save-hosted" class="btn btn-accent" type="button" hidden>保存并生成多客户端订阅链接</button>
+        </div>
+
+        <div id="save-inline-bar" class="save-bar" hidden>
+          <input id="save-profile-name" type="text" maxlength="80" placeholder="给这份托管配置起个名字，例如：主力多端订阅" autocomplete="off" />
+          <button id="btn-confirm-save" class="btn btn-primary" type="button">确认保存</button>
+        </div>
+
+        <p id="convert-status" class="status-line" role="status" aria-live="polite">准备就绪。</p>
+
+        <div id="result-area" hidden>
+          <div id="result-stats" class="stats-bar"></div>
+          <ul id="result-warnings" class="warn-list" hidden></ul>
+
+          <div class="action-row">
+            <button id="btn-download" class="btn btn-primary" type="button">下载配置文件</button>
+            <button id="btn-copy" class="btn btn-ghost" type="button">复制配置内容</button>
+          </div>
+
+          <details id="preview-details" class="preview-box" open>
+            <summary>配置内容预览（含节点凭据，请勿公开分享）</summary>
+            <textarea id="output-preview" readonly rows="14" spellcheck="false"></textarea>
+          </details>
+        </div>
+
+        <div id="created-links-box" class="links-card" hidden>
+          <div class="links-head">
+            <div>
+              <h3>多客户端订阅链接（含节点 + 完整配置）</h3>
+              <p class="hint">每个链接均包含访问授权令牌，请仅个人使用。客户端导入后会自动同步节点与分流规则。</p>
+            </div>
+            <div class="action-row compact">
+              <button id="btn-toggle-mask" class="btn btn-sm btn-ghost" type="button">显示/隐藏明文</button>
+              <button id="btn-close-links" class="btn btn-sm btn-ghost" type="button">收起</button>
+            </div>
+          </div>
+          <div id="created-links-list" class="links-list"></div>
+        </div>
+      </section>
     </div>
-  </div>
-  <section class="converter-panel converter-help">
-    <h2>怎么使用？</h2>
-    <ol>
-      <li>粘贴从小火箭或 3x-ui 复制的订阅 URL，选择目标客户端。默认自动更新、系统智能分流。</li>
-      <li>在自己的服务器上点击生成订阅链接，复制到目标客户端；静态页面仅可下载 YAML 本地导入。</li>
-      <li>初次导入更新 provider 并测试节点。静态快照支持常见 VLESS、VMess、Trojan、Shadowsocks/SSR、Hysteria2、TUIC URI；未知参数会提示、不静默删除。</li>
-    </ol>
-    <p>自动更新模式尚未读取源内容，无法提前保证订阅可用；快照仅做结构转换，不能替代真实连接测试。私有托管会生成独立读取链接；第三方公共服务器不会收到配置。<a href="https://wiki.metacubex.one/en/config/proxy-providers/content/" target="_blank" rel="noopener noreferrer">Mihomo 格式说明</a></p>
-  </section>
-</main></body></html>
+
+    <!-- ==================== TAB 2: HOSTED LINKS MANAGER ==================== -->
+    <div id="view-links" hidden>
+      <section class="card">
+        <div class="card-head">
+          <span class="step-num">API</span>
+          <div>
+            <h2>自有服务端管理</h2>
+            <p class="hint" id="server-hint">使用自建 Python 服务端托管配置，一份源同时输出 Clash、sing-box、Surge、Shadowrocket、Loon、Quantumult X 订阅链接。</p>
+          </div>
+        </div>
+
+        <div id="auth-form" class="auth-row">
+          <input id="admin-token" type="password" placeholder="输入服务器 /etc/vanyu-subs/admin.token 中的管理员令牌" autocomplete="off" spellcheck="false" />
+          <button id="btn-login" class="btn btn-primary" type="button">连接管理端</button>
+          <button id="btn-logout" class="btn btn-ghost" type="button" hidden>断开并清除</button>
+        </div>
+        <p id="manager-status" class="status-line" role="status" aria-live="polite">未连接管理员会话。</p>
+      </section>
+
+      <div id="manager-body" hidden>
+        <section class="card">
+          <div class="card-head split">
+            <div>
+              <h2>已托管的多端订阅</h2>
+              <p class="hint">编辑更新保留原订阅地址；轮换会立即作废旧令牌并颁发全套新链接。</p>
+            </div>
+            <button id="btn-refresh-list" class="btn btn-sm btn-ghost" type="button">刷新列表</button>
+          </div>
+          <div id="profiles-list" class="profiles-list"></div>
+        </section>
+
+        <section id="manager-links-card" class="card links-card" hidden>
+          <div class="links-head">
+            <div>
+              <h3 id="manager-links-title">多客户端订阅链接</h3>
+              <p class="hint">链接即授权，请妥善保存。如遗忘旧链接，请点击对应配置的「轮换链接」。</p>
+            </div>
+            <div class="action-row compact">
+              <button id="btn-mgr-mask" class="btn btn-sm btn-ghost" type="button">显示/隐藏明文</button>
+              <button id="btn-mgr-close" class="btn btn-sm btn-ghost" type="button">关闭</button>
+            </div>
+          </div>
+          <div id="manager-links-list" class="links-list"></div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="site-footer container">
+    <p>Vanyu Subscription Converter · 本地解析零中转 · 自建服务端 SSRF 防护 + 随机 256-bit 令牌 · 不保存明文访问日志。</p>
+  </footer>
+
+</body>
+</html>

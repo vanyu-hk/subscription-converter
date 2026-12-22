@@ -1,5 +1,12 @@
 # 项目修改说明
 
+## 2026-12-22 · v2.0 通用多客户端订阅转换与动态托管重构
+
+- **通用多格式输入**：支持 VLESS (Reality/flow/WS/gRPC/H2/XHTTP)、VMess (V2RayN/Shadowrocket)、Trojan、SS (SIP002/Legacy/插件)、SSR、Hysteria2/Hysteria、TUIC v4/v5、WireGuard、AnyTLS、SOCKS5、HTTP、Base64、Clash/Mihomo YAML、sing-box JSON、Surge/Shadowrocket/Loon `.conf` 与 Quantumult X。
+- **全客户端完整配置输出（同时包含节点与分流）**：支持 Clash/Mihomo、sing-box (1.11+/1.12+)、Surge（含 `#!MANAGED-CONFIG`）、Shadowrocket、Loon、Quantumult X 以及 Base64/URI 导出；内置防泄漏 DNS、自动测速、故障转移、智能分流/绕过大陆/全局/自定义规则，彻底消除无效 `empty-fallback` 与空策略组缺陷。
+- **一份配置 → 全客户端在线订阅链接**：零依赖 Python 后端新增 `/s/<token>`（按 `User-Agent` 自适应客户端）与 `?target=clash|singbox|surge|shadowrocket|loon|qx|base64|uri`，支持 SSRF 防护上游订阅安全拉取、TTL 缓存刷新与故障回退、自动迁移 v1 SQLite 数据库。
+- **统一 Web UI**：合并原独立转换页与管理页为统一应用，静态部署支持离线多端转换，自有服务端支持一键生成、复制与客户端一键导入。
+
 ## 2026-12-22 · 简化订阅入口
 
 - 主界面只保留原订阅、目标客户端和生成按钮；默认自动更新、智能分流，其他设置移入高级选项。
